@@ -92,8 +92,13 @@ class VLMBoxProvider:
     """
 
     def __init__(self, image_path, scene_dir=None, model=DEFAULT_MODEL,
-                 timeout=300, enabled=True, verbose=True):
+                 timeout=300, enabled=True, verbose=True, extra_images=None):
         self.image_path = image_path
+        # 小物体兜底: 单帧 (常是广角特写) 里 3cm 物体只有 ~20px, VLM 框不出。
+        # extra_images = 备用帧路径列表 (如视频中段的帧, 物体更大), 首帧查不到
+        # 时逐帧重试 —— 实测 wx-final: earbud case 在帧 0 查到 0 个框 → 整个
+        # box 兜底链断掉, 耳机盒实例直接消失。
+        self.extra_images = list(extra_images or [])
         self.scene_dir = scene_dir
         self.model = model
         self.timeout = timeout
@@ -146,22 +151,34 @@ class VLMBoxProvider:
             return self._cache[category]
         self.stats["called"] += 1
         try:
-            cwd, img = self._prepared_image()
-            prompt = ("Read the image file at %s, then follow these instructions.\n\n%s"
-                      % (img, _BOX_PROMPT.format(cls=category)))
-            out = _call_opencode(prompt, cwd, self.model, self.timeout)
-            d = _extract_json(out)
+            # ── 多帧重试 ──
+            # 单帧 (常是广角特写) 里 3cm 物体只有 ~20px, VLM 框不出来 →
+            # box 兜底整条链断掉 (实测 wx-final: earbud case 全部播种 0 覆盖)。
+            # 逐帧重试: 备用帧里物体更大/更清晰, 任一帧查到即用。
+            imgs = [self.image_path] + self.extra_images
             boxes = []
-            if d and isinstance(d.get("boxes"), list):
-                for b in d["boxes"]:
-                    bb = b.get("bbox")
-                    if isinstance(bb, list) and len(bb) == 4:
-                        try:
-                            x1, y1, x2, y2 = [float(v) / 1000.0 for v in bb]
-                        except Exception:
-                            continue
-                        if x2 > x1 and y2 > y1:
-                            boxes.append((x1, y1, x2, y2))
+            for k, img_path in enumerate(imgs):
+                self.image_path = img_path
+                cwd, img = self._prepared_image()
+                prompt = ("Read the image file at %s, then follow these instructions.\n\n%s"
+                          % (img, _BOX_PROMPT.format(cls=category)))
+                out = _call_opencode(prompt, cwd, self.model, self.timeout)
+                d = _extract_json(out)
+                if d and isinstance(d.get("boxes"), list):
+                    for b in d["boxes"]:
+                        bb = b.get("bbox")
+                        if isinstance(bb, list) and len(bb) == 4:
+                            try:
+                                x1, y1, x2, y2 = [float(v) / 1000.0 for v in bb]
+                            except Exception:
+                                continue
+                            if x2 > x1 and y2 > y1:
+                                boxes.append((x1, y1, x2, y2))
+                if verbose:
+                    print(f"    [boxProvider] {category}: 帧 {os.path.basename(img_path)} "
+                          f"→ {len(boxes)} 个框", flush=True)
+                if boxes:
+                    break
             self._cache[category] = boxes
             self._save()
             if self.verbose:

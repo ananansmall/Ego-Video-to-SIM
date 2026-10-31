@@ -562,8 +562,17 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
                 _cands = sorted(os.listdir(os.path.join(output_path, 'color')))
                 _kf0 = os.path.join(output_path, 'color', _cands[0]) if _cands else None
             if _kf0:
+                # 小物体多帧兜底: 首帧 (广角) 之外再备 2 帧 (中段/后段),
+                # 物体被手拿近相机时更大, VLM 更容易框出。
+                _extra = []
+                for _frac in (0.5, 0.85):
+                    _fi = min(int(_frac * max(len(os.listdir(os.path.join(output_path, "color"))), 1) - 1),
+                              len(os.listdir(os.path.join(output_path, "color"))) - 1)
+                    _p = os.path.join(output_path, "color", f"{_fi}.jpg")
+                    if os.path.isfile(_p):
+                        _extra.append(_p)
                 _box_provider = VLMBoxProvider(_kf0, scene_dir=output_path,
-                                               verbose=True)
+                                               verbose=True, extra_images=_extra)
                 print(f"   [Stage 2] box 兜底已启用: {os.path.basename(_kf0)}", flush=True)
         except Exception as _e:
             print(f"   [Stage 2] box 兜底初始化失败 (不影响主流程): {_e}", flush=True)
