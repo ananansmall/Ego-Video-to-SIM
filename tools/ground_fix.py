@@ -95,16 +95,14 @@ def _scale_prior_fallback(info, category, report):
     if not (mx > SCALE_DEV_HI * prior or mx < SCALE_DEV_LO * prior):
         return False
     s = prior / mx
-    T = np.asarray(info["T"], float).copy()
-    T[:3, :3] *= s
-    T[:3, 3] *= s                      # 缩放后仍以世界原点为基准, 再落地
-    info["T"] = T
-    b = _wb(info)
-    info["T"][2, 3] -= float(b[0][2])  # 落地
+    # 绕网格自身质心缩放 (T=identity 的世界网格: 质心缩放保持物体位置,
+    # 旧的"世界原点缩放+落地"会把桌上物体砸到地面 —— 实测 wx-final)
+    c = info["original_mesh"].vertices.mean(0)
+    info["original_mesh"].vertices = c + s * (info["original_mesh"].vertices - c)
     report.setdefault("scale_fallback", []).append(
         {"category": category, "was_max": round(mx, 3), "prior": prior, "scale": round(s, 3)})
     if verbose_flag[0]:
-        print(f"   📏 {category}: 尺度 {mx:.3f}m 偏离先验 {prior}m → 回退 (x{s:.2f})", flush=True)
+        print(f"   📏 {category}: 尺度 {mx:.3f}m 偏离先验 {prior}m → 回退 (x{s:.2f}, 绕质心)", flush=True)
     return True
 
 
@@ -298,6 +296,44 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
     #       柜面切成独立实例, 实测 112: 2 真柜体 + 3 平面薄片) —— 丢弃。
     #       没有实体宿主的薄物体 (笔记本/盘子/砧板) 合法, 保留。
     _flimsy_shell_filter(all_instances, refined_relations, report, verbose)
+
+    # 2.68) 具名支撑重贴: 关系为 "supported by X" 且 X 在场景里, 但底面
+    #       不在 X 顶面附近 (尺度回退/导入后位置漂移) → 底面贴回 X 顶面,
+    #       xy 夹回 X 足迹。修尺度回退后的悬空 (实测 wx-final 耳机盒)。
+    # 2.68) 具名支撑重贴: 关系为 "supported by X" 且 X 在场景里, 但底面
+    #       不在 X 顶面附近 (尺度回退/导入后位置漂移) → 底面贴回 X 顶面,
+    #       xy 夹回 X 足迹。修尺度回退后的悬空 (实测 wx-final 耳机盒)。
+    _infos_now = {}
+    for _c, _l in all_instances.items():
+        for _i, _x in enumerate(_l):
+            _b = _wb(_x)
+            _infos_now[f"{_c}_{_i}"] = {"cat": _c, "info": _x, "bounds": _b}
+    for name, rel in (refined_relations or {}).items():
+        if not rel.startswith("supported by "):
+            continue
+        sup = rel[len("supported by "):].strip()
+        if sup in ("floor", "ground", "wall", "other objects", "") or sup not in _infos_now:
+            continue
+        b_sup = _infos_now[sup]["bounds"]
+        top = float(b_sup[1][2])
+        b = _infos_now[name]["bounds"]
+        if abs(float(b[0][2]) - top) <= 0.03:
+            continue                        # 已贴合
+        # xy 夹回支撑物足迹
+        cx, cy = (b[0][0]+b[1][0])/2, (b[0][1]+b[1][1])/2
+        nx = min(max(cx, b_sup[0][0]+0.03), b_sup[1][0]-0.03)
+        ny = min(max(cy, b_sup[0][1]+0.03), b_sup[1][1]-0.03)
+        cat, idx = name.rsplit("_", 1)
+        info = all_instances[cat][int(idx)]
+        T = np.asarray(info["T"], float).copy()
+        T[0, 3] += nx - cx; T[1, 3] += ny - cy
+        T[2, 3] += (top + 0.004) - float(b[0][2])
+        info["T"] = T
+        _infos_now[name]["bounds"] = _wb(info)
+        report.setdefault("reseated_on_supporter", []).append(
+            {"instance": name, "supporter": sup, "top": round(top, 3)})
+        if verbose:
+            print(f"   🔁 {name}: 重贴到 {sup} 顶面 (z={top+0.004:.3f})", flush=True)
 
     # 2.7) 沉地兜底: 底面 < -3cm 的实例无论什么关系都抬回地面 ——
     #      场景里不存在"地下"这种合法状态 (实测 151: 11 个碗沉地 0.04~0.64m,
