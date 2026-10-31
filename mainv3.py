@@ -842,6 +842,39 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
         for _i in _pp_interactions:
             print(f"      {_i['instance_name']}: pick={_i['pick_frame']} "
                   f"place={_i['place_frame']} conf={_i['confidence']:.2f}", flush=True)
+
+        # ── EgoFound3R 手接触检测 (用户语义: 受力接触=pick, 离开=place) ──
+        # 接触是抓取的直接物理量, 位移峰只是它的下游表现 (先抓后动)。
+        # 有接触事件 → 覆盖位移法结果 (位移法结果留档参考);
+        # 失败或无事件 → 保留位移法结果 (兜底)。
+        try:
+            from src.egofound_pick_place import detect_interactions as _ego_detect
+            _ego_its, _ego_dbg = _ego_detect(
+                args.input_video, output_path,
+                frame_ratio=pick_place_result.get('frame_ratio'),
+                all_masks=deduplicated_all_masks)
+            _pp_status['egofound'] = _ego_dbg
+            if _ego_its:
+                _pp_status['displacement_interactions'] = list(_pp_interactions)
+                _pp_interactions = _ego_its
+                _pp_dynamic = {i['instance_name'] for i in _pp_interactions}
+                _pp_status['n_interactions'] = len(_pp_interactions)
+                _pp_status['detection_source'] = 'egofound_contact'
+                pick_place_result['interactions'] = _ego_its
+                print(f"   🤚 EgoFound3R 手接触检测: {len(_ego_its)} 个事件 "
+                      f"(覆盖位移法, debug={_ego_dbg})", flush=True)
+                for _i in _ego_its:
+                    print(f"      {_i['instance_name']}: pick={_i['pick_frame']} "
+                          f"place={_i['place_frame']} conf={_i['confidence']:.2f}",
+                          flush=True)
+            else:
+                _pp_status['detection_source'] = 'displacement_fallback'
+                print("   🤚 EgoFound3R 手接触检测: 无事件, 保留位移法结果", flush=True)
+        except Exception as _e2:
+            _pp_status['detection_source'] = 'displacement_fallback'
+            _pp_status['egofound_error'] = str(_e2)[:200]
+            print(f"   ⚠️ EgoFound3R 手接触检测失败 ({_e2}), 保留位移法结果",
+                  flush=True)
     except Exception as _e:
         _pp_interactions, _pp_dynamic = [], set()
         _pp_status = {'available': False, 'reason': str(_e)}
