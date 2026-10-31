@@ -174,7 +174,7 @@ class VLMBoxProvider:
                                 continue
                             if x2 > x1 and y2 > y1:
                                 boxes.append((x1, y1, x2, y2))
-                if verbose:
+                if self.verbose:
                     print(f"    [boxProvider] {category}: 帧 {os.path.basename(img_path)} "
                           f"→ {len(boxes)} 个框", flush=True)
                 if boxes:
