@@ -1027,46 +1027,14 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                 continue
 
             # ── 初始帧选择 ──
-            # 语义: 动态物体"被操作前"的静止位置 (预抓取状态), 场景应呈现
-            # 操作开始前的状态。
-            #
-            # 首次可见帧 ≠ 抓取前: 分割经常在物体被拿起、变大、贴近相机之后
-            # 才成功 (实测 weixin button 首个 mask 在帧 64 —— 手持空中), 直接用
-            # 首帧会把物体摆在半空。这里用三级策略:
-            #   ① Stage 3.7 有该实例的 pick 事件 → 取 pick 之前 (换算到 VGGT
-            #      槽位) 局部运动最小的可见帧 (抓取前最稳的一帧);
-            #   ② pick 前没有任何可见帧 (mask 全部出现在拿起之后, 即一直在手
-            #      里) → 取最后一次 place 事件最近的可见帧 (放置后静止位置),
-            #      并显式告警 —— 初始状态在视频里根本不存在;
-            #   ③ 没有 Stage 3.7 结果 → 首次可见帧 (确定性兜底, 原行为)。
-            _pp_inst = [i for i in _pp_interactions
-                        if i['instance_name'] == f"{category}_inst{inst_idx}"]
-            _ratio = float((pick_place_result or {}).get('frame_ratio') or 1.0) or 1.0
-            # 每个可见帧的局部运动量 = 与前后帧质心位移之和 (越小越"静止")
-            _disp_of = {}
-            for _i in range(1, len(centroid_data)):
-                _d = float(np.linalg.norm(centroid_data[_i][1] - centroid_data[_i-1][1]))
-                _disp_of[centroid_data[_i][0]] = _disp_of.get(centroid_data[_i][0], 0.0) + _d
-                _disp_of[centroid_data[_i-1][0]] = _disp_of.get(centroid_data[_i-1][0], 0.0) + _d
-            _vis_ids = [fid for fid, _ in centroid_data]
-
+            # 语义: 动态物体初始位置 = 首次出现帧的位置 (物体第一次被看到的
+            # 地方就是它在场景里的初始状态)。
+            # 不用 pick 时刻定锚: pick 判定本身有偏差, 锚点会跟着偏 (用户明确
+            # 要求, 2026-10-31)。分割若在物体已被拿起后才首次成功 (首帧即手持
+            # 空中), 也以首次出现为准 —— 后续 ground_fix 出口有沉地抢救兜底。
             initial_frame_id = first_visible_frame_id
-            _anchor_reason = "首次可见帧 (无 Stage3.7 结果)"
-            if _pp_inst:
-                _first_pick_slot = min(i['pick_frame'] for i in _pp_inst) / _ratio
-                _pre = [fid for fid in _vis_ids if fid < _first_pick_slot]
-                if _pre:
-                    initial_frame_id = min(_pre, key=lambda f: _disp_of.get(f, 0.0))
-                    _anchor_reason = (f"pick 前最稳帧 (pick≈{_first_pick_slot:.0f}槽, "
-                                      f"候选{len(_pre)}帧)")
-                else:
-                    _last_place_slot = max(i['place_frame'] for i in _pp_inst) / _ratio
-                    initial_frame_id = min(_vis_ids, key=lambda f: abs(f - _last_place_slot))
-                    _anchor_reason = (f"⚠️ pick≈{_first_pick_slot:.0f}槽前无可见帧 "
-                                      f"(mask 自 {first_visible_frame_id} 起, 物体一直在手), "
-                                      f"退回 place≈{_last_place_slot:.0f}槽后最近可见帧")
             print(f"   {category}_{inst_idx}: 初始帧 = frame {initial_frame_id} "
-                  f"({_anchor_reason})", flush=True)
+                  f"(首次出现帧)", flush=True)
 
             # ── 位移计算 + MAD 离群点剔除 ──
             disps = np.array([np.linalg.norm(centroid_data[i][1] - centroid_data[i-1][1])
