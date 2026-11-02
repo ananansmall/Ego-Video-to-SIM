@@ -861,6 +861,16 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                 _pp_status['n_interactions'] = len(_pp_interactions)
                 _pp_status['detection_source'] = 'egofound_contact'
                 pick_place_result['interactions'] = _ego_its
+                # 回写 pick_place_frames.json: 此前只改内存, json 还是位移法
+                # 的结果 (实测 wx-v06: 位移 0 事件 → json 空, M1 读到 0)
+                try:
+                    _pp_json = os.path.join(output_path, "pick_place_frames.json")
+                    _pp_out = dict(pick_place_result)
+                    _pp_out['detection_source'] = 'egofound_contact'
+                    with open(_pp_json, 'w', encoding='utf-8') as _f:
+                        json.dump(_pp_out, _f, indent=1, ensure_ascii=False)
+                except Exception as _e3:
+                    print(f"   ⚠️ pick_place_frames.json 回写失败: {_e3}", flush=True)
                 print(f"   🤚 EgoFound3R 手接触检测: {len(_ego_its)} 个事件 "
                       f"(覆盖位移法, debug={_ego_dbg})", flush=True)
                 for _i in _ego_its:
@@ -2244,6 +2254,32 @@ def main(args):
         except Exception as _e:
             print(f"⚠️ Stage 5 后重存 pkl 失败 (不影响 GLB 产物): {_e}", flush=True)
 
+        # ── 出口自动资产复用 (2026-11-03) ──
+        # 模型侧两类反复出现的退化 (实测微信: 耳机盒 4 次漏切 / 椅子 5 次压扁
+        # 倒置; 3chair: bottle 点云替换后仍倒置悬空) 靠 tools/asset_reuse.py
+        # 兜底: 缺失类别从历史运行导入 (先验缩放+支撑面吸附), 体检倒置实例
+        # 替换成历史好资产。此前是手动跑工具 —— 这里在出口自动触发, 仅当有
+        # curated json (--scene_json) 作为期望表; --no_asset_reuse 可关闭。
+        if getattr(args, 'scene_json', None) and not getattr(args, 'no_asset_reuse', False):
+            print("\n  ── 出口自动资产复用 (缺失导入 + 退化替换) ──", flush=True)
+            try:
+                from tools.asset_reuse import import_missing as _ar_import
+                _repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                _ar = _ar_import(
+                    args.output_path, args.scene_json,
+                    [os.path.join(_repo, 'output_v2'), os.path.join(_repo, 'output_v3')],
+                    apply=True, replace_degraded=True)
+                if _ar.get('imported') or _ar.get('removed'):
+                    print(f"   ♻️ 已导入 {[_i['instance_name'] for _i in _ar['imported']]}"
+                          f" / 替换 {_ar['removed']}", flush=True)
+                    # 同步内存 (import_missing 已写回 pkl 并重存 stage5 GLB)
+                    with open(pkl_path, 'rb') as f:
+                        all_instances = pickle.load(f)['all_instances']
+                else:
+                    print("   ♻️ 无缺失/退化实例, 无需导入", flush=True)
+            except Exception as _e:
+                print(f"⚠️ 出口资产复用失败 (跳过, 不影响主产物): {_e}", flush=True)
+
         # Stage5 内置物理仿真验证 (可选, 实验性功能)
         if args.enable_physics_validation:
             print("\n  ── Stage 5.3 物理仿真验证 (SAPIEN) ──", flush=True)
@@ -2334,6 +2370,19 @@ def main(args):
     # 保存最终关系JSON
     with open(os.path.join(args.output_path, "final_relations.json"), 'w', encoding='utf-8') as f:
         json.dump(refined_relations, f, indent=2, ensure_ascii=False)
+    # 出口资产复用写入的导入物关系, 在这里合并回最终表 (上面那次 dump 会
+    # 覆盖 asset_reuse 直接写的 final_relations.json)
+    try:
+        _ar_rep = os.path.join(args.output_path, "asset_reuse_report.json")
+        if os.path.isfile(_ar_rep):
+            for _it in json.load(open(_ar_rep)).get("imported", []):
+                if _it.get("instance_name") and _it.get("relation"):
+                    refined_relations[_it["instance_name"]] = _it["relation"]
+            with open(os.path.join(args.output_path, "final_relations.json"),
+                      'w', encoding='utf-8') as f:
+                json.dump(refined_relations, f, indent=2, ensure_ascii=False)
+    except Exception as _e:
+        print(f"⚠️ 导入物关系合并失败 (不影响主产物): {_e}", flush=True)
 
     # 保存位姿变化JSON (每个物体在各阶段的位置历史 + 坐标系对齐变换 + 相机外参变化)
     pose_path = os.path.join(args.output_path, "pose_changes.json")
@@ -2453,6 +2502,8 @@ if __name__ == "__main__":
     parser.add_argument("--scene_json", type=str, default=None,
                         help="直接提供 Stage1 的场景 JSON (类别→关系), 跳过 VLM 检测。"
                              "用于 VLM 类别 hallucination 时手工修正后重跑。")
+    parser.add_argument("--no_asset_reuse", action="store_true",
+                        help="关闭出口自动资产复用 (默认: 有 curated json 时自动触发)")
     parser.add_argument("--no_vlm_interaction", action="store_true",
                         help="关闭 Stage3.7 的 VLM 先行交互判断 (默认开启; "
                              "关闭则纯用几何判据)。")

@@ -278,13 +278,15 @@ def import_missing(target_dir, expected_json, history_dirs, apply=False,
         # 关系回写: 导入物按实际落点更新 final_relations (过期表会让体检误报悬空)
         rel_path = os.path.join(target_dir, "final_relations.json")
         rels = json.load(open(rel_path)) if os.path.isfile(rel_path) else {}
-        rels[f"{cat}_{len(inst[cat])-1}"] = \
+        _inst_name = f"{cat}_{len(inst[cat])-1}"
+        rels[_inst_name] = \
             f"supported by {sup_name}" if sup_name else "supported by floor"
         json.dump(rels, open(rel_path, "w"), ensure_ascii=False, indent=1)
         entry = {"category": cat, "source_run": best["source_run"],
                  "verts": best["verts"], "max_ext": best["max_ext"],
+                 "instance_name": _inst_name,
                  "placed_xy": [round(px, 3), round(py, 3)],
-                 "relation": rels[f"{cat}_{len(inst[cat])-1}"],
+                 "relation": rels[_inst_name],
                  "note": "位置为避让搜索的近似值, 需人工/交互修正"}
         report["imported"].append(entry)
         print(f"  ✂️ 导入 {cat} (来自 {best['source_run']}, "
