@@ -2273,8 +2273,9 @@ def main(args):
                     print(f"   ♻️ 已导入 {[_i['instance_name'] for _i in _ar['imported']]}"
                           f" / 替换 {_ar['removed']}", flush=True)
                     # 同步内存 (import_missing 已写回 pkl 并重存 stage5 GLB)
+                    import pickle as _ar_pk
                     with open(pkl_path, 'rb') as f:
-                        all_instances = pickle.load(f)['all_instances']
+                        all_instances = _ar_pk.load(f)['all_instances']
                 else:
                     print("   ♻️ 无缺失/退化实例, 无需导入", flush=True)
             except Exception as _e:

@@ -150,6 +150,11 @@ def import_missing(target_dir, expected_json, history_dirs, apply=False,
         if apply and wrapped:
             blob["all_instances"] = inst
             pickle.dump(blob, open(os.path.join(target_dir, "all_instances.pkl"), "wb"))
+        # 无缺失也要落 report: 审计需要能证明"检查跑过且结论是无须导入",
+        # 否则管线内钩子触发与否在产物层面无从考证 (实测 box-v06, 2026-11-03)
+        if apply:
+            json.dump(report, open(os.path.join(target_dir, "asset_reuse_report.json"),
+                                   "w"), ensure_ascii=False, indent=1, default=str)
         return report
     print(f"  缺失类别: {missing}")
     donors = scan_history(history_dirs, set(missing))
