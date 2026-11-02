@@ -2257,10 +2257,10 @@ def main(args):
         # ── 出口自动资产复用 (2026-11-03) ──
         # 模型侧两类反复出现的退化 (实测微信: 耳机盒 4 次漏切 / 椅子 5 次压扁
         # 倒置; 3chair: bottle 点云替换后仍倒置悬空) 靠 tools/asset_reuse.py
-        # 兜底: 缺失类别从历史运行导入 (先验缩放+支撑面吸附), 体检倒置实例
-        # 替换成历史好资产。此前是手动跑工具 —— 这里在出口自动触发, 仅当有
-        # curated json (--scene_json) 作为期望表; --no_asset_reuse 可关闭。
-        if getattr(args, 'scene_json', None) and not getattr(args, 'no_asset_reuse', False):
+        # 兜底: 缺失类别从历史运行导入 (先验缩放+支撑面吸附, 需 --scene_json
+        # 期望表), 倒置实例替换成历史好资产 (无需期望表, 任何视频都生效)。
+        # 此前是手动跑工具 —— 这里在出口自动触发; --no_asset_reuse 可关闭。
+        if not getattr(args, 'no_asset_reuse', False):
             print("\n  ── 出口自动资产复用 (缺失导入 + 退化替换) ──", flush=True)
             try:
                 from tools.asset_reuse import import_missing as _ar_import

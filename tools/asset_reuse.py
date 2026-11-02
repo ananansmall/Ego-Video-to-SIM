@@ -104,12 +104,18 @@ def scan_history(history_dirs, categories):
     return found
 
 
-def import_missing(target_dir, expected_json, history_dirs, apply=False,
+def import_missing(target_dir, expected_json=None, history_dirs=None, apply=False,
                    replace_degraded=False):
+    """expected_json=None 时退化为"只做退化替换": 期望类别 = 当前场景已有
+    类别 (没有 curated json 的视频也有权享受倒置实例的自动替换)。"""
     blob = pickle.load(open(os.path.join(target_dir, "all_instances.pkl"), "rb"))
     wrapped = isinstance(blob, dict) and isinstance(blob.get("all_instances"), dict)
     inst = blob["all_instances"] if wrapped else blob
-    expected = json.load(open(expected_json))
+    if expected_json is not None:
+        expected = json.load(open(expected_json))
+    else:
+        expected = {c: "" for c in inst.keys()}
+    history_dirs = history_dirs or ["output_v2", "output_v3"]
     have = set(inst.keys())
     missing = [c for c in expected if c not in have]
     removed_centroids = {}   # cat -> 移除的退化实例质心 xy (新资产优先放回原位)
@@ -311,8 +317,8 @@ def import_missing(target_dir, expected_json, history_dirs, apply=False,
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", required=True)
-    ap.add_argument("--expected", required=True, help="curated json (类别期望表)")
-    ap.add_argument("--history", nargs="+", default=["output_v2", "output_v3"])
+    ap.add_argument("--expected", default=None, help="curated json (类别期望表; 缺省=只做退化替换)")
+    ap.add_argument("--history", nargs="+", default=None)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--replace-degraded", action="store_true",
                     help="体检判倒置的实例视为退化, 移除后从历史导入替换")

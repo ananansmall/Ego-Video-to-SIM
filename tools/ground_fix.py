@@ -240,6 +240,21 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
     report = {"legs": [], "reseated": [], "floor": None}
     verbose_flag[0] = verbose
 
+    # 0.4) 关系消毒: 自引用 ("box_1 supported by box_1") 和指向不存在实例的
+    #      关系 → 退回 floor。不消毒的后果是真实的 (实测 box-v07: 自引用让
+    #      2.68 重贴把实例往自己顶面上贴, 抬高 0.36m, 还骗过悬空检查)。
+    _names_now = {f"{c}_{i}" for c, l in all_instances.items() for i in range(len(l))}
+    for name in list((refined_relations or {}).keys()):
+        rel = refined_relations[name]
+        if not rel.startswith("supported by "):
+            continue
+        sup = rel[len("supported by "):].strip()
+        if sup == name or (sup not in ("floor", "ground", "wall", "other objects", "")
+                           and sup not in _names_now):
+            refined_relations[name] = "supported by floor"
+            report.setdefault("sanitized_relations", []).append(
+                {"instance": name, "was": rel})
+
     # 0) 尺度先验回退 (在抬升/贴地之前修正尺度, 后续所有步骤用正确尺寸)
     for cat, lst in list(all_instances.items()):
         for i, info in enumerate(lst):
@@ -350,6 +365,65 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
                     {"instance": f"{cat}_{i}", "was": round(float(b[0][2]), 3)})
                 if verbose:
                     print(f"   ⛑️ {cat}_{i}: 沉地 {b[0][2]:.3f}m → 抬回地面", flush=True)
+
+    # 2.75) 悬空抢救: floor 关系但底面悬高 >0.25m 且下方无承接面 (没有任何
+    #       实例的顶面在底面 3cm 内且 xy 相交) → 落回地面; 其被支撑物跟随。
+    #       典型成因: 半截重建 (实测 box-v07 泡沫垫堆只建出上半截, 垫子悬在
+    #       1.54m) —— 场景里不存在"凭空悬空"的合法状态。
+    def _has_support_beneath(b):
+        for c2, l2 in all_instances.items():
+            if c2.lower() == "floor":
+                continue
+            for x2 in l2:
+                b2 = _wb(x2)
+                if abs(float(b2[1][2]) - float(b[0][2])) > 0.03:
+                    continue
+                ox = min(b[1][0], b2[1][0]) - max(b[0][0], b2[0][0])
+                oy = min(b[1][1], b2[1][1]) - max(b[0][1], b2[0][1])
+                if ox > 0.05 and oy > 0.05:
+                    return True
+        return False
+
+    dropped = {}
+    for cat, lst in all_instances.items():
+        if cat.lower() == "floor":
+            continue
+        for i, info in enumerate(lst):
+            name = f"{cat}_{i}"
+            rel = (refined_relations or {}).get(name, "supported by floor")
+            sup = rel[len("supported by "):].strip() if rel.startswith("supported by ") else ""
+            if sup not in ("floor", "ground", ""):
+                continue                    # 具名支撑交给 2.68 重贴处理
+            b = _wb(info)
+            if float(b[0][2]) <= 0.25:
+                continue
+            if _has_support_beneath(b):
+                continue
+            drop = float(b[0][2])
+            info["T"] = np.asarray(info["T"], float).copy()
+            info["T"][2, 3] -= drop
+            dropped[name] = drop
+            report.setdefault("rescued_floating", []).append(
+                {"instance": name, "was_bottom": round(drop, 3)})
+            if verbose:
+                print(f"   ⛑️ {name}: 悬空 {drop:.2f}m 无承接 → 落回地面", flush=True)
+    if dropped:
+        # 被支撑物跟随落下的实例
+        for name, rel in (refined_relations or {}).items():
+            if not rel.startswith("supported by "):
+                continue
+            sup = rel[len("supported by "):].strip()
+            if sup not in dropped:
+                continue
+            c2, i2 = name.rsplit("_", 1)
+            if c2 in all_instances and int(i2) < len(all_instances[c2]):
+                info2 = all_instances[c2][int(i2)]
+                info2["T"] = np.asarray(info2["T"], float).copy()
+                info2["T"][2, 3] -= dropped[sup]
+                report.setdefault("rescued_floating", []).append(
+                    {"instance": name, "followed": sup, "drop": round(dropped[sup], 3)})
+                if verbose:
+                    print(f"   ⬇️ {name}: 随 {sup} 落地 {dropped[sup]:.2f}m", flush=True)
 
     # 3) 地板基准面
     bs = [_wb(x) for v in all_instances.values() for x in v]
