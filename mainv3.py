@@ -2281,6 +2281,33 @@ def main(args):
             except Exception as _e:
                 print(f"⚠️ 出口资产复用失败 (跳过, 不影响主产物): {_e}", flush=True)
 
+        # ── 出口剪影对齐 (2026-11-03, 替代已废弃 Stage 4 的轻量重做) ──
+        # T7 归因: M2 位置误差占 35-50%。此步在锚定帧上做限幅平移搜索
+        # (z 硬限幅 ±5cm, 支撑子树整体移动, 新增穿模整组拒绝), 只在 IoU
+        # 提升时接受; 与 M2 指标同渲染器同口径。--no_silhouette_align 关闭。
+        if not getattr(args, 'no_silhouette_align', False):
+            print("\n  ── 出口剪影对齐 (限幅平移, IoU 只升不降) ──", flush=True)
+            try:
+                import pickle as _sa_pk
+                from tools.silhouette_align import align_scene as _sa
+                from tools.ground_fix import add_ground_and_legs as _gfl
+                _, _sa_rep = _sa(args.output_path, apply=True)
+                if _sa_rep.get('n_accepted'):
+                    # 同步内存; 对齐可能造成支撑 fallout, ground-fix 幂等重跑兜底
+                    with open(pkl_path, 'rb') as f:
+                        all_instances = _sa_pk.load(f)['all_instances']
+                    all_instances, _ = _gfl(all_instances, refined_relations,
+                                            verbose=True)
+                    with open(pkl_path, 'wb') as f:
+                        _sa_pk.dump({'all_instances': all_instances,
+                                     'all_optimal_frame_ids': all_optimal_frame_ids,
+                                     'categories_and_relations': categories_and_relations,
+                                     'walls_info': walls_info}, f)
+                    save_final_glb(all_instances, args.output_path,
+                                   "final_scene_stage5.glb")
+            except Exception as _e:
+                print(f"⚠️ 剪影对齐失败 (跳过, 不影响主产物): {_e}", flush=True)
+
         # Stage5 内置物理仿真验证 (可选, 实验性功能)
         if args.enable_physics_validation:
             print("\n  ── Stage 5.3 物理仿真验证 (SAPIEN) ──", flush=True)
@@ -2505,6 +2532,8 @@ if __name__ == "__main__":
                              "用于 VLM 类别 hallucination 时手工修正后重跑。")
     parser.add_argument("--no_asset_reuse", action="store_true",
                         help="关闭出口自动资产复用 (默认: 有 curated json 时自动触发)")
+    parser.add_argument("--no_silhouette_align", action="store_true",
+                        help="关闭出口剪影对齐 (限幅平移, IoU 只升不降)")
     parser.add_argument("--no_vlm_interaction", action="store_true",
                         help="关闭 Stage3.7 的 VLM 先行交互判断 (默认开启; "
                              "关闭则纯用几何判据)。")

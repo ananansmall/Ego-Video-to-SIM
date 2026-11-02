@@ -353,18 +353,44 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
     # 2.7) 沉地兜底: 底面 < -3cm 的实例无论什么关系都抬回地面 ——
     #      场景里不存在"地下"这种合法状态 (实测 151: 11 个碗沉地 0.04~0.64m,
     #      关系是 other objects, 落地补正只认 floor 关系所以没人管)。
+    #      被支撑物跟随: 支撑体抬回时, "supported by 它" 的实例不同步抬会
+    #      悬空/陷入 (实测 wx-v06: 桌子被抢救 +0.72m, 桌上的耳机盒留在原地
+    #      陷入 -0.71m)。
+    _lifted = {}
     for cat, lst in all_instances.items():
         if cat.lower() == "floor":
             continue
         for i, info in enumerate(lst):
             b = _wb(info)
             if float(b[0][2]) < -0.03:
+                _lift = -float(b[0][2]) + 0.002
                 info["T"] = np.asarray(info["T"], float).copy()
-                info["T"][2, 3] -= float(b[0][2]) + 0.002
+                info["T"][2, 3] += _lift
+                _lifted[f"{cat}_{i}"] = _lift
                 report.setdefault("rescued_below_floor", []).append(
                     {"instance": f"{cat}_{i}", "was": round(float(b[0][2]), 3)})
                 if verbose:
                     print(f"   ⛑️ {cat}_{i}: 沉地 {b[0][2]:.3f}m → 抬回地面", flush=True)
+    if _lifted:
+        for name, rel in (refined_relations or {}).items():
+            if not rel.startswith("supported by "):
+                continue
+            sup = rel[len("supported by "):].strip()
+            if sup not in _lifted:
+                continue
+            c2, i2 = name.rsplit("_", 1)
+            if c2 in all_instances and int(i2) < len(all_instances[c2]):
+                info2 = all_instances[c2][int(i2)]
+                b2 = _wb(info2)
+                if float(b2[0][2]) < -0.03:   # 自己没沉才跟随
+                    info2["T"] = np.asarray(info2["T"], float).copy()
+                    info2["T"][2, 3] += _lifted[sup]
+                    report.setdefault("rescued_below_floor", []).append(
+                        {"instance": name, "followed": sup,
+                         "lift": round(_lifted[sup], 3)})
+                    if verbose:
+                        print(f"   ⬆️ {name}: 随 {sup} 抬回 {_lifted[sup]:.2f}m",
+                              flush=True)
 
     # 2.75) 悬空抢救: floor 关系但底面悬高 >0.25m 且下方无承接面 (没有任何
     #       实例的顶面在底面 3cm 内且 xy 相交) → 落回地面; 其被支撑物跟随。
