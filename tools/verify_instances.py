@@ -15,6 +15,10 @@ from tools.orientation_judge import SCALE_PRIOR, UP_IRRELEVANT
 GAP_TOL = 0.03      # 贴合容差
 SUNK_TOL = -0.03    # 沉入容差
 SCALE_LO, SCALE_HI = 0.5, 2.0   # 相对类别先验的倍数范围
+# 软覆盖类: 被子/衣物天然"盖"在别的物体上 (视频真实物理), AABB 相交是
+# 正确行为而非穿模 —— 涉及它们的穿模对不判 fail (实测 002: 被子盖枕头/帽)
+SOFT_COVER = {"blanket", "quilt", "comforter", "duvet", "sheet", "towel",
+              "cloth", "clothing", "sweatshirt", "jacket", "rug", "carpet"}
 
 
 def verify_scene(D):
@@ -84,6 +88,9 @@ def verify_scene(D):
             vol_b = float((b2[1][0]-b2[0][0])*(b2[1][1]-b2[0][1])*(b2[1][2]-b2[0][2]))
             ratio = vol_i / max(min(vol_a, vol_b), 1e-9)
             if ratio > 0.15:
+                # 软覆盖类 (被子/衣物) 盖在物体上是视频真实物理, 不算穿模
+                if cat.lower() in SOFT_COVER or d2["cat"].lower() in SOFT_COVER:
+                    continue
                 flags.append(f"与{name2}穿模({ratio*100:.0f}%)")
         rows.append({"instance": name, "up": round(d["up"], 2),
                      "z": [round(float(b[0][2]), 3), round(float(b[1][2]), 3)],

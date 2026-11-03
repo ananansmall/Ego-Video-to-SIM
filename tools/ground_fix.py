@@ -225,14 +225,99 @@ def _flimsy_shell_filter(all_instances, refined_relations, report, verbose):
     all_instances.clear()
     all_instances.update(new_inst)
     for old in list(refined_relations.keys()):
-        if old in drop_names:
+        if old in drops:
             del refined_relations[old]
         elif old in name_map and name_map[old] != old:
             refined_relations[name_map[old]] = refined_relations.pop(old)
+    # 关系值也要重映射: 实例改名后 "supported by 旧名" 会悬空
+    # (实测 002: 删 bed_0 → bed_1 改名 bed_0, 枕头的 "bed_1" 全悬空)
+    for name, rel in list(refined_relations.items()):
+        if rel.startswith("supported by "):
+            sup = rel[len("supported by "):].strip()
+            if sup in name_map and name_map[sup] != sup:
+                refined_relations[name] = f"supported by {name_map[sup]}"
     report.setdefault("flimsy_shells_dropped", []).extend(
         [{"instance": d[0], "host": d[1]} for d in drops])
     if verbose:
         print(f"   🗑️ 薄壳碎片过滤: 丢弃 {len(drops)} 个 {sorted(d[0] for d in drops)}", flush=True)
+
+
+def _nested_duplicate_filter(all_instances, refined_relations, report, verbose):
+    """同类别嵌套重复过滤: 用户指出视频里不可能有真实穿模 (2026-11-03)。
+
+    判据 (从严, 防误杀真实多实例): 同类别 A/B, 小者 AABB 三轴全部被大者
+    包含 (容差 5cm), 尺寸比 >1.8, 且小者顶点更少 (重复碎片通常更不完整)
+    → 小者是同一物理物体被重建两次 (SAM3 过分割重复, 实测 002: 0.92m
+    "小床" 100% 嵌在 2.69m 床里, 去重因尺寸差异大没抓到)。丢小留大。
+    真实的并排双床不嵌套、真实嵌套碗不同类别, 都不会命中。"""
+    infos = {}
+    for cat, lst in all_instances.items():
+        for i, x in enumerate(lst):
+            b = _wb(x)
+            infos[f"{cat}_{i}"] = (cat, i, b, len(x["original_mesh"].vertices),
+                                   float(np.max(b[1] - b[0])))
+    drops = set()
+    for name, (cat, i, b, nv, mx) in infos.items():
+        for name2, (cat2, i2, b2, nv2, mx2) in infos.items():
+            if name2 == name or cat2 != cat or name2 in drops or name in drops:
+                continue
+            # 形态一: 嵌套重复 (小者被大者包含, 尺寸比悬殊)
+            if mx2 > mx and mx2 / mx > 1.8 and nv < nv2:
+                contained = all(b[0][k] >= b2[0][k] - 0.05 and
+                                b[1][k] <= b2[1][k] + 0.05 for k in range(3))
+                if contained:
+                    drops.add(name)
+                    report.setdefault("nested_duplicates_dropped", []).append(
+                        {"instance": name, "duplicate_of": name2,
+                         "size_ratio": round(mx2 / mx, 2)})
+                    if verbose:
+                        print(f"   🗑️ {name}: 嵌套重复 (被 {name2} 包含, "
+                              f"尺寸比 {mx2/mx:.1f}x) → 丢弃", flush=True)
+                    continue
+            # 形态二: 近全重叠重复 (同尺寸, AABB 交集体积/小者 >70%)。
+            # 一个物体被切成两个几乎重合的实例 (实测 002: 两枕头 93% 重合);
+            # 真实的同类别叠放 (两枕头摞着) 是亚厘米贴合, 不会到 70%。
+            ix = min(b[1][0], b2[1][0]) - max(b[0][0], b2[0][0])
+            iy = min(b[1][1], b2[1][1]) - max(b[0][1], b2[0][1])
+            iz = min(b[1][2], b2[1][2]) - max(b[0][2], b2[0][2])
+            if ix > 0 and iy > 0 and iz > 0:
+                va = float((b[1][0]-b[0][0])*(b[1][1]-b[0][1])*(b[1][2]-b[0][2]))
+                vb = float((b2[1][0]-b2[0][0])*(b2[1][1]-b2[0][1])*(b2[1][2]-b2[0][2]))
+                inter_ratio = ix*iy*iz / max(min(va, vb), 1e-9)
+                if inter_ratio > 0.7 and max(mx, mx2)/max(min(mx, mx2), 1e-9) < 1.4:
+                    drop = name if nv <= nv2 else name2
+                    keep = name2 if drop == name else name
+                    drops.add(drop)
+                    report.setdefault("nested_duplicates_dropped", []).append(
+                        {"instance": drop, "duplicate_of": keep,
+                         "inter_ratio": round(inter_ratio, 2)})
+                    if verbose:
+                        print(f"   🗑️ {drop}: 近全重叠重复 (与 {keep} "
+                              f"{inter_ratio*100:.0f}%) → 丢弃", flush=True)
+    if not drops:
+        return
+    name_map, new_inst = {}, {}
+    for cat, lst in all_instances.items():
+        kept = []
+        for i, x in enumerate(lst):
+            old = f"{cat}_{i}"
+            if old in drops:
+                continue
+            name_map[old] = f"{cat}_{len(kept)}"
+            kept.append(x)
+        new_inst[cat] = kept
+    all_instances.clear()
+    all_instances.update(new_inst)
+    for old in list(refined_relations.keys()):
+        if old in drops:
+            del refined_relations[old]
+        elif old in name_map and name_map[old] != old:
+            refined_relations[name_map[old]] = refined_relations.pop(old)
+    for name, rel in list(refined_relations.items()):
+        if rel.startswith("supported by "):
+            sup = rel[len("supported by "):].strip()
+            if sup in name_map and name_map[sup] != sup:
+                refined_relations[name] = f"supported by {name_map[sup]}"
 
 
 def add_ground_and_legs(all_instances, refined_relations, verbose=True):
@@ -241,19 +326,45 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
     verbose_flag[0] = verbose
 
     # 0.4) 关系消毒: 自引用 ("box_1 supported by box_1") 和指向不存在实例的
-    #      关系 → 退回 floor。不消毒的后果是真实的 (实测 box-v07: 自引用让
-    #      2.68 重贴把实例往自己顶面上贴, 抬高 0.36m, 还骗过悬空检查)。
+    #      关系 → 退回 floor。类别级支撑 ("supported by bed") 解析到该类别
+    #      最大的实例 (床/桌这类支撑体, 重建里大的那个是主体)。
+    #      不消毒的后果是真实的 (实测 box-v07: 自引用让 2.68 重贴把实例往
+    #      自己顶面上贴, 抬高 0.36m; 实测 002: 类别级 "bed" 被降级成 floor,
+    #      枕头留在地上被床压 100% 穿模)。
     _names_now = {f"{c}_{i}" for c, l in all_instances.items() for i in range(len(l))}
+    _cat_largest = {}
+    for c, l in all_instances.items():
+        best, best_mx = None, -1.0
+        for i, x in enumerate(l):
+            b = _wb(x)
+            mx = float(np.max(b[1] - b[0]))
+            if mx > best_mx:
+                best, best_mx = f"{c}_{i}", mx
+        if best:
+            _cat_largest[c] = best
     for name in list((refined_relations or {}).keys()):
         rel = refined_relations[name]
         if not rel.startswith("supported by "):
             continue
         sup = rel[len("supported by "):].strip()
-        if sup == name or (sup not in ("floor", "ground", "wall", "other objects", "")
-                           and sup not in _names_now):
+        if sup == name:
             refined_relations[name] = "supported by floor"
             report.setdefault("sanitized_relations", []).append(
                 {"instance": name, "was": rel})
+            continue
+        if sup in ("floor", "ground", "wall", "other objects", ""):
+            continue
+        if sup in _names_now:
+            continue
+        if sup in _cat_largest:               # 类别级支撑 → 该类最大实例
+            refined_relations[name] = f"supported by {_cat_largest[sup]}"
+            report.setdefault("sanitized_relations", []).append(
+                {"instance": name, "was": rel,
+                 "resolved": _cat_largest[sup]})
+            continue
+        refined_relations[name] = "supported by floor"
+        report.setdefault("sanitized_relations", []).append(
+            {"instance": name, "was": rel})
 
     # 0) 尺度先验回退 (在抬升/贴地之前修正尺度, 后续所有步骤用正确尺寸)
     for cat, lst in list(all_instances.items()):
@@ -311,6 +422,9 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
     #       柜面切成独立实例, 实测 112: 2 真柜体 + 3 平面薄片) —— 丢弃。
     #       没有实体宿主的薄物体 (笔记本/盘子/砧板) 合法, 保留。
     _flimsy_shell_filter(all_instances, refined_relations, report, verbose)
+
+    # 2.66) 同类别嵌套重复过滤 (用户: 视频里不可能有真实穿模)
+    _nested_duplicate_filter(all_instances, refined_relations, report, verbose)
 
     # 2.68) 具名支撑重贴: 关系为 "supported by X" 且 X 在场景里, 但底面
     #       不在 X 顶面附近 (尺度回退/导入后位置漂移) → 底面贴回 X 顶面,
