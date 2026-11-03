@@ -535,7 +535,9 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
             if sup not in ("floor", "ground", ""):
                 continue                    # 具名支撑交给 2.68 重贴处理
             b = _wb(info)
-            if float(b[0][2]) <= 0.25:
+            # 阈值对齐体检悬空容差 (GAP_TOL 0.03 + 余量): floor 关系悬空
+            # 7cm 也是悬空 (实测 2chair-v06 瓶子, 旧阈值 0.25m 漏掉)
+            if float(b[0][2]) <= 0.04:
                 continue
             if _has_support_beneath(b):
                 continue
@@ -564,6 +566,85 @@ def add_ground_and_legs(all_instances, refined_relations, verbose=True):
                     {"instance": name, "followed": sup, "drop": round(dropped[sup], 3)})
                 if verbose:
                     print(f"   ⬇️ {name}: 随 {sup} 落地 {dropped[sup]:.2f}m", flush=True)
+
+    # 2.8) 小物体支撑吸附重排: 关系无关 —— 悬空 >5cm 或与它物穿模的小
+    #      物体 (max_ext <= 0.5m) → 吸附到合适支撑面 (顶面高度 0.2-1.6m,
+    #      足迹放得下, 落点零重叠), 关系更新为该支撑体。
+    #      资产复用的吸附逻辑搬给存量实例 —— 此前 "other objects"/floor
+    #      关系谁都不管 (实测 2chair-v06: 瓶子 floor 关系悬空 7cm 且 100%
+    #      陷在椅子里, Stage5 分离未收敛, 出口自检只报不修)。
+    try:
+        from tools.silhouette_align import _overlap_pairs as _overlap_pairs_local
+    except Exception:
+        _overlap_pairs_local = None
+    _infos_28 = {}
+    for c, l in all_instances.items():
+        for i, x in enumerate(l):
+            _infos_28[f"{c}_{i}"] = (c, i, x, _wb(x))
+    _overlap_now = _overlap_pairs_local(all_instances) if _overlap_pairs_local else set()
+    for name, (cat, i, info, b) in list(_infos_28.items()):
+        if cat.lower() in ("floor",) or float(np.max(b[1] - b[0])) > 0.5:
+            continue
+        float_bad = float(b[0][2]) > 0.05 and not _has_support_beneath(b)
+        pen_bad = any(name in p for p in _overlap_now)
+        if not (float_bad or pen_bad):
+            continue
+        # 候选支撑: 高度合理、足迹放得下, 按面积降序; 落点零重叠才收
+        best = None
+        mx_e = float(np.max(b[1] - b[0]))
+        for n2, (c2, i2, x2, b2) in _infos_28.items():
+            if n2 == name or c2 == "floor":
+                continue
+            top = float(b2[1][2])
+            if top < 0.2 or top > 1.6:
+                continue
+            if (b2[1][0]-b2[0][0]) < (b[1][0]-b[0][0]) + 0.02 or \
+               (b2[1][1]-b2[0][1]) < (b[1][1]-b[0][1]) + 0.02:
+                continue
+            area2 = (b2[1][0]-b2[0][0]) * (b2[1][1]-b2[0][1])
+            if best is None or area2 > best[0]:
+                best = (area2, n2, b2, top)
+        if best is None:
+            continue
+        _, n_sup, b_sup, top = best
+        cx, cy = (b[0][0]+b[1][0])/2, (b[0][1]+b[1][1])/2
+        scx, scy = (b_sup[0][0]+b_sup[1][0])/2, (b_sup[0][1]+b_sup[1][1])/2
+        # 落点偏移搜索: 支撑面中心可能已被占 (实测 002: 枕头+帽子同吸床心
+        # → 100% 互穿), 绕中心网格找第一个零重叠落点
+        hwx = (b[1][0]-b[0][0])/2
+        hdy = (b[1][1]-b[0][1])/2
+        placed = False
+        for dx, dy in [(0, 0), (0.12, 0), (-0.12, 0), (0, 0.12), (0, -0.12),
+                       (0.24, 0), (-0.24, 0), (0, 0.24), (0, -0.24),
+                       (0.12, 0.12), (-0.12, 0.12), (0.12, -0.12), (-0.12, -0.12),
+                       (0.36, 0), (-0.36, 0), (0, 0.36), (0, -0.36)]:
+            px, py = scx + dx, scy + dy
+            margin = 0.02
+            if not (b_sup[0][0] + hwx + margin <= px <= b_sup[1][0] - hwx - margin
+                    and b_sup[0][1] + hdy + margin <= py <= b_sup[1][1] - hdy - margin):
+                continue                    # 落点超出支撑足迹
+            info["T"] = np.asarray(info["T"], float).copy()
+            info["T"][0, 3] += px - cx
+            info["T"][1, 3] += py - cy
+            info["T"][2, 3] += (top + 0.004) - float(b[0][2])
+            pairs = _overlap_pairs_local(all_instances) if _overlap_pairs_local else set()
+            if not any(name in p for p in pairs):
+                placed = True
+                break
+            info["T"] = np.asarray(info["T"], float).copy()   # 回滚试下一个落点
+            info["T"][0, 3] -= px - cx
+            info["T"][1, 3] -= py - cy
+            info["T"][2, 3] -= (top + 0.004) - float(b[0][2])
+        if not placed:
+            continue
+        refined_relations[name] = f"supported by {n_sup}"
+        _overlap_now = _overlap_pairs_local(all_instances)
+        report.setdefault("small_object_resnapped", []).append(
+            {"instance": name, "supporter": n_sup,
+             "was": {"float": float_bad, "penetrate": pen_bad}})
+        if verbose:
+            print(f"   🧲 {name}: 吸附到 {n_sup} 顶面 (z={top+0.004:.3f})",
+                  flush=True)
 
     # 3) 地板基准面
     bs = [_wb(x) for v in all_instances.values() for x in v]

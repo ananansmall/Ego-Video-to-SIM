@@ -161,6 +161,13 @@ def align_scene(D, apply=True, verbose=True):
             frames_use = [f for f in ([f0] if f0 is not None else [])
                           if isinstance(f, (int, np.integer)) and f < len(exts)
                           and (c, int(f)) in cand_idx][:MAX_FRAMES]
+            if not frames_use and f0 is not None:
+                # 最优帧没有该类候选 mask (导入资产常见: 它的最优帧来自捐赠
+                # 跑) → 扩到该类任意有 mask 的帧再试 (实测 wx-v06 导入椅在
+                # 原最优帧 IoU=0, 换帧后有部分可见)
+                frames_use = [f for f in sorted({int(k[1]) for k in cand_idx
+                                                 if k[0] == c})
+                              if f < len(exts)][:MAX_FRAMES]
             if not frames_use:
                 report["skipped"].append({"instance": name, "why": "无候选mask帧"})
                 continue

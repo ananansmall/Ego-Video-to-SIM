@@ -1,0 +1,6 @@
+{
+  "chair": "supported by floor",
+  "table": "supported by floor",
+  "bottle": "supported by other objects",
+  "bag": "supported by other objects"
+}
