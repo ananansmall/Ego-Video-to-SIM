@@ -294,6 +294,34 @@ def _nested_duplicate_filter(all_instances, refined_relations, report, verbose):
                     if verbose:
                         print(f"   🗑️ {drop}: 近全重叠重复 (与 {keep} "
                               f"{inter_ratio*100:.0f}%) → 丢弃", flush=True)
+                    continue
+                # 形态三: AABB 部分重叠 (15-70%) 但网格级真实互穿 → 同一物体
+                # 被切成多块 (实测 bpp46: 一个箱子切成 3 块, 两两 19-49%)。
+                # 真实并排摆放 (L 形) 的 AABB 会相交但网格不相交 —— 用体素
+                # 级互穿体积区分, 遵循"视频里没有真实穿模"原则。
+                if 0.15 < inter_ratio and name not in drops and name2 not in drops:
+                    x_obj = all_instances[cat][i]["original_mesh"].copy()
+                    x2_obj = all_instances[cat][i2]["original_mesh"].copy()
+                    x_obj.apply_transform(np.asarray(all_instances[cat][i]["T"], float))
+                    x2_obj.apply_transform(np.asarray(all_instances[cat][i2]["T"], float))
+                    vox = max(0.01, float(min(np.max(x_obj.extents),
+                                              np.max(x2_obj.extents))) / 40)
+                    v1 = x_obj.voxelized(vox)
+                    v2 = x2_obj.voxelized(vox)
+                    s1 = set(map(tuple, np.round(v1.points, 4).astype(float)))
+                    s2 = set(map(tuple, np.round(v2.points, 4).astype(float)))
+                    inter = len(s1 & s2)
+                    small = min(len(s1), len(s2))
+                    if small > 0 and inter / small > 0.10:
+                        drop = name if nv <= nv2 else name2
+                        keep = name2 if drop == name else name
+                        drops.add(drop)
+                        report.setdefault("nested_duplicates_dropped", []).append(
+                            {"instance": drop, "duplicate_of": keep,
+                             "voxel_inter": round(inter / small, 2)})
+                        if verbose:
+                            print(f"   🗑️ {drop}: 网格互穿重复 (与 {keep} 体素"
+                                  f"互穿 {inter/small*100:.0f}%) → 丢弃", flush=True)
     if not drops:
         return
     name_map, new_inst = {}, {}

@@ -21,6 +21,21 @@ SOFT_COVER = {"blanket", "quilt", "comforter", "duvet", "sheet", "towel",
               "cloth", "clothing", "sweatshirt", "jacket", "rug", "carpet"}
 
 
+def _voxel_inter_ratio(m1, m2):
+    """网格级互穿体积比 (体素点集交集/较小者)。L 形相邻摆放 AABB 相交但
+    网格不互穿 (实测 bpp46: 17% AABB / 体素 <10%), 遵循"视频里没有真实
+    穿模"原则, 穿模判定以此为准确认。"""
+    try:
+        ext = min(float(np.max(m1.extents)), float(np.max(m2.extents)))
+        vox = max(0.01, ext / 40)
+        s1 = set(map(tuple, np.round(m1.voxelized(vox).points, 4).astype(float)))
+        s2 = set(map(tuple, np.round(m2.voxelized(vox).points, 4).astype(float)))
+        small = min(len(s1), len(s2))
+        return (len(s1 & s2) / small) if small else 0.0
+    except Exception:
+        return 1.0    # 体素化失败 → 保守按穿模处理
+
+
 def verify_scene(D):
     blob = pickle.load(open(f"{D}/all_instances.pkl", "rb"))
     inst = blob["all_instances"] if isinstance(blob.get("all_instances"), dict) else blob
@@ -33,7 +48,7 @@ def verify_scene(D):
             m = x["original_mesh"].copy()
             m.apply_transform(np.asarray(x["T"], float))
             infos[f"{cat}_{i}"] = {
-                "cat": cat, "bounds": m.bounds,
+                "cat": cat, "bounds": m.bounds, "mesh": m,
                 "up": float((np.asarray(x["T"])[:3, :3] @ np.array([0, 1, 0.]))[2]),
             }
 
@@ -91,7 +106,12 @@ def verify_scene(D):
                 # 软覆盖类 (被子/衣物) 盖在物体上是视频真实物理, 不算穿模
                 if cat.lower() in SOFT_COVER or d2["cat"].lower() in SOFT_COVER:
                     continue
-                flags.append(f"与{name2}穿模({ratio*100:.0f}%)")
+                # AABB 相交但网格不互穿 = L 形相邻合法摆放, 不算穿模
+                voxel_r = _voxel_inter_ratio(d["mesh"], d2["mesh"])
+                if voxel_r <= 0.10:
+                    continue
+                flags.append(f"与{name2}穿模(AABB{ratio*100:.0f}%,"
+                             f"体素{voxel_r*100:.0f}%)")
         rows.append({"instance": name, "up": round(d["up"], 2),
                      "z": [round(float(b[0][2]), 3), round(float(b[1][2]), 3)],
                      "max_ext": round(mx, 2), "relation": r,
