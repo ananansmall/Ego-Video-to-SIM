@@ -1,3 +1,29 @@
+## [2026-11-30] 单卡部署短测与目录状态复核
+
+**类型**: 文档和验证
+**影响范围**: Agent 3 迁移说明、目录交接
+
+### 修改内容
+- docs/agents/agent3/SINGLE_GPU.md 记录 A6000 部署、缓存清单、单卡命令与 dgx56 实测证据。
+- docs/agents/agent3/README.md 链接单卡部署说明。
+- docs/mobile/LAYOUT_AND_VALIDATION.md 更新公共实现、兼容入口和 GitHub 发布位置。
+
+### 验证结果
+- 核对 GitHub 已发布的 Agent 1、Agent 2、Agent 3、VLM 核心文件与 dgx56 字节一致，Real2SimGripper 为普通源码目录。
+- dgx56 单张 A100 完成 456 的缓存校验、300 帧运动学与物理回放。端到端结果、可用视频和放稳判定见单卡短测说明。
+
+## [2026-11-30] 单卡串行冻结输入回归
+
+**类型**: 修改
+**影响范围**: 批量回归入口和 Agent 3 运行说明
+
+### 修改内容
+- pipeline/run_mobile_suite.sh 默认单 worker，支持 R1_SUITE_MANIFEST 指向另一份冻结清单。
+- docs/agents/agent3/README.md 记录单卡批量命令和上游缓存的适用范围。
+
+### 验证结果
+- dgx56 上 Bash 语法检查与五样本文件、SHA-256 检查通过。参数探针验证默认单 worker、独立产物目录及含空格的自定义清单路径。未启动物理仿真。
+
 ## [2026-11-29] ep4 双手 Stage 1 与手侧路由
 
 **类型**: 修改（公共入口加性扩展） + 新增（仓外 ep4 双手包与产物）

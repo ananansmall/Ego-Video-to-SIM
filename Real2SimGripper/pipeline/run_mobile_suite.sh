@@ -4,12 +4,13 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 python=${R1_PY:-"$HOME/miniconda3/envs/embodiedgen/bin/python"}
-suite=(pipeline/validate_mobile_suite.py configs/mobile_suite.json)
+suite=(pipeline/validate_mobile_suite.py "${R1_SUITE_MANIFEST:-configs/mobile_suite.json}")
 phase=${1:-both}
 
 case "$phase" in
     -h|--help)
         printf 'Usage: bash pipeline/run_mobile_suite.sh [check|both|preflight|physics] [jobs]\n'
+        printf 'Default: 1 worker. Set R1_SUITE_MANIFEST to use a different frozen-input manifest.\n'
         exit 0
         ;;
     check)
@@ -22,7 +23,7 @@ case "$phase" in
         ;;
 esac
 
-jobs=${2:-2}
+jobs=${2:-1}
 if [[ ! "$jobs" =~ ^[1-9][0-9]*$ || $# -gt 2 ]]; then
     printf 'Provide a positive number of workers.\n' >&2
     exit 2

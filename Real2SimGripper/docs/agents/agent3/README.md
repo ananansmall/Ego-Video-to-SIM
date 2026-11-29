@@ -808,6 +808,21 @@ export R1_ASSET_DIR="$PWD/external/GalaxeaManipSim/galaxea_sim/assets/r1"
 
 依赖环境与迁移数据优先带一套冻结 source video、Stage 0、pair／场景资产、共享配置和源码版本。4D-HOF 权重在 dgx56 为约 1.4 GiB。已验证的数字环境分别是 Linux Python 3.10.13／SAPIEN 3.0.0b1／NumPy 1.26.4／SciPy 1.15.3，以及独立 Python 3.12.13／Pink 4.4.0／Pinocchio 4.1.0／DAQP 0.8.7。 [R1 环境锁](../../../pipeline/dependencies/requirements-r1-physics.txt) · [Pink 环境锁](../../../pipeline/dependencies/requirements-pink-worker.txt)
 
+#### 单卡批量回归
+
+[单卡短测和 RTX A6000 部署](SINGLE_GPU.md)
+
+在项目根目录执行。清单列出已准备好的原片、Stage 0、pair、场景描述和相机轨迹。入口先检查文件与清单登记的 SHA-256，再读取冻结输入并将每个样本的结果写到新批次目录。默认单 worker。扩充样本时复用同一清单结构，用 R1_SUITE_MANIFEST 指向新清单。
+
+```bash
+bash pipeline/run_mobile_suite.sh check
+CUDA_VISIBLE_DEVICES=0 bash pipeline/run_mobile_suite.sh both
+R1_SUITE_MANIFEST=/data/r1/batch.json bash pipeline/run_mobile_suite.sh check
+CUDA_VISIBLE_DEVICES=0 R1_SUITE_MANIFEST=/data/r1/batch.json bash pipeline/run_mobile_suite.sh both
+```
+
+原片上游的单样本缓存由 [video_to_r1.py](../../../pipeline/video_to_r1.py) 管理。复用同一 run 目录可检查阶段输入身份。跨目录可用 --cache-index 和 --register-cache 复用已登记的阶段产物。新视频先逐阶段准备场景、手部、重定向和接触窗，再登记冻结输入。批量回放入口要求清单里的输入已齐备。
+
 #### 配置实测
 
 | 运行内容 | 实测或已知边界 |

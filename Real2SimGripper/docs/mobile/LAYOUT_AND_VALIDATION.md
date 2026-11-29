@@ -1,6 +1,6 @@
 # Real2SimGripper 目录布局与五样本验收
 
-2026-11-29 在 dgx56 读取实际目录和回放产物。当前文件仍在原位置，下面的目标布局用于评审。
+2026-11-29 在 dgx56 读取实际目录和回放产物。公共实现已迁入 Agent 1–3 和 VLM 目录，目录占用为迁移前快照，仓外冻结输入和历史产物的进一步归档另行处理。
 
 ## 1. 现有目录占用
 
@@ -11,7 +11,7 @@
 - `examples/` **45.10 GiB**，其中 `egoexplore/` **35.32 GiB**。
 - `examples/egoexplore/ep3/full_video/` **24.89 GiB**。其中 `ef3r/overlay_multimode_frames/` 和 `ef3r/overlay_frames/` 合计 **22.43 GiB**。交接核查确认每组 4,039 张 PNG 均有对应 4,039 帧 MP4，并找到重生成命令。这两组是优先归档候选，推理结果、原始地图和窗口证据仍被复现链引用。
 - `.git/` **3.10 GiB**，最大的已跟踪历史对象多为 GIF。源码和新产物分开后，已有 Git 历史仍需单独评估。
-- `scripts/` 与 `pipeline/` 合计约 **9.4 MiB**。公共入口在 `pipeline/`，部分实现通过软链接落在 `scripts/` 和 `examples/`。目前 `pipeline/` 和新配置仍只在 dgx56 工作区。
+- `scripts/` 与 `pipeline/` 合计约 **9.4 MiB**。公共入口及主要实现在 `pipeline/`，原有复现路径由兼容入口保留。发布分支内 `Real2SimGripper/` 为普通源码目录。[GitHub 源码分支](https://github.com/ananansmall/Ego-Video-to-SIM/tree/real2simgripper-agent-layout/Real2SimGripper)
 
 [交接核查、实际依赖和归档候选](../../../Real2SimGripper_artifacts/handover.Qm6IMoSv/REPORT.md)
 
@@ -22,8 +22,8 @@
 ├── Real2SimGripper/                       代码仓
 │   ├── pipeline/
 │   │   ├── video_to_r1.py                 单条视频及阶段编排
-│   │   ├── run_mobile_suite.sh            五样本公共启动
-│   │   ├── validate_mobile_suite.py       五样本校验和运行回执
+│   │   ├── run_mobile_suite.sh            冻结输入批量启动
+│   │   ├── validate_mobile_suite.py       批量输入校验和运行回执
 │   │   ├── agent1/                       场景、源相机、重力与尺度
 │   │   ├── agent2/
 │   │   │   ├── hand/                      ViDiHand2 双手 3D、注册与接触候选
@@ -71,8 +71,8 @@
 
 | 当前目录 | 里面是什么，整理时放哪 |
 | --- | --- |
-| `scripts/` | 还有正在被调用的 Stage 0、全身 IK、渲染和 VLM 主实现。按职责归入 agent1／2／3 或 vlm，并逐个核对旧入口。 |
-| `examples/` | 混有示例、生产实现、样本资产和旧回放。当前总入口与物理回放的真实 Python 文件就在这里。示例命令留在 examples，公共实现归 Agent 目录，数据和回放留仓外有索引的位置。 |
+| `scripts/` | 保留仍被引用的共用场景／桌面工具和旧入口。对应 Stage 0、全身 IK、连续渲染与 VLM 的主要实现，见上面的公共目录。 |
+| `examples/` | 保留示例、样本资产、旧回放和复现用兼容入口。公共视频入口在 `pipeline/video_to_r1.py`，物理执行实现在 `pipeline/agent3/stage2/`。 |
 | `test/` | 回归、验证、对照和临时实验。可复用的正式指标计算与 verdict 属于 Agent 3 Stage 2；`test/runs/` 是历史产物。 |
 | `configs/`、`docs/` | 参数、输入清单和文档。仍被主入口读取的默认配置应能从文档追到。 |
 | `external/`、`envs/` | 前者是 GitHub 第三方检出。后者是现有 RoboTwin 任务和场景辅助 Python，按使用方查引用。 |
@@ -93,8 +93,8 @@
 上游源码在 `external/AGILE/`、`external/4D-HOF/`，提交在[源码锁](../../pipeline/dependencies/sources.tsv)。[HOI 启动脚本](../../pipeline/agent2/hoi/run_hoi.sh) 和输入／结果转换器已归 Agent 2 的 `hoi/`。旧 `pipeline/stage1/run_hoi.sh` 仍可启动同一入口。Agent 3 Stage 1 读已注册结果、做机器人抓姿适配和合并。总入口可以调度两个模块，避免各自重跑同一个优化窗。
 
 - **AGILE** 处理准备好的短序列，求这个窗口内的人手与物体相对姿态，记录原始输出和证据。
-- **4D-HOF** 可做同窗候选或对照，保留自身预测和帧号。当前[导出器](../../pipeline/stage1/export_4dhof_bundle.py#L58)仍硬编码右手 MANO 并使用局部窗口帧率，左手和源帧注册要单独验。
-- [当前执行 pair 合并器](../../examples/egoexplore/video_to_r1/merge_agile_contact_windows.py#L138)已经有按 `hand_side` 路由的代码，左手需要对应参考和有效掩码。这与 4D-HOF 原生导出是否支持左手是两项检查。
+- **4D-HOF** 可做同窗候选或对照，保留自身预测和帧号。当前[导出器](../../pipeline/agent2/hoi/export_4dhof_bundle.py#L58)仍硬编码右手 MANO 并使用局部窗口帧率，左手和源帧注册要单独验。
+- [当前执行 pair 合并器](../../pipeline/agent3/stage1/merge_agile_contact_windows.py#L138)已经有按 `hand_side` 路由的代码，左手需要对应参考和有效掩码。这与 4D-HOF 原生导出是否支持左手是两项检查。
 
 ### VLM 旧代码归位
 
