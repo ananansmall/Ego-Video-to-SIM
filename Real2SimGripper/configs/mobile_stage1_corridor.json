@@ -1,0 +1,30 @@
+{
+  "schema": "stage1_seam_policy_v1",
+  "policy_note": "One Stage 1 seam/transition policy for every sample (456, ep4, hot3d, hoi4d, chairbottle). It is the shared rule that decides (a) which windows form one continuous correction corridor (shared native/geometry provenance, contiguous intervals), (b) how fast a correction may pull the pad/object away from the frozen Stage 0 baseline at the corridor edges (transition ramps), and (c) which rows are explicit transition zones that are registered in evidence instead of being silently frozen. Only shared thresholds; per-sample data (videos, traces, windows, geometry) stays in the sample assets.",
+  "enabled": true,
+  "corridor": {
+    "native_provenance_key": "native_aligned",
+    "note": "Windows that resolve to the same native_aligned/geometry provenance and whose source intervals are contiguous (next.first == prev.last+1) form one corridor. Inside a corridor the corrected targets are continuous (weight stays 1 across internal boundaries, no dip through the frozen baseline), so seams between windows of the same correction source are not re-blended through Stage 0.",
+    "interior_ramp_frames": 0,
+    "require_contiguous": true
+  },
+  "transition": {
+    "max_seam_step_mm": 50.0,
+    "max_seam_step_note": "Adjacent-frame pad step of a shared seam may not exceed this shared value. Mirrors the frozen Stage 0 adjacent-step diagnostic threshold (shared config diagnostics.max_step_report_mm=50.0) so a Stage 1 seam is not faster than the frozen trajectory it joins.",
+    "max_seam_rot_deg": 20.0,
+    "min_transition_frames": 3,
+    "max_transition_frames": 40,
+    "entry_extension_s": 0.4,
+    "entry_extension_note": "A corridor may extend its entry transition leftward into hand-observed approach rows, up to entry_extension_s in source seconds, when the frozen window's own pre-anchor room cannot meet max_seam_step_mm at the registered disparity. Extension rows are registered transition zones, never silently frozen.",
+    "exit_extension_s": 0.4,
+    "max_extension_frames": 21,
+    "max_extension_note": "Shared cap on the outward transition extension (entry + exit) in frames. The Stage 1 grasp alignment sets the confirmed rows to the shared aligned pad pose (object centre at pad-local (0.06,0,0)); the registered aligned disparity at the outer anchors can be several hundred mm, so a seam that must stay under max_seam_step_mm needs more runway than the default 12. Raised to 21 (=0.7 s at the dominant 30 fps, fits the hand-observed approach of every sample without reaching the archived motion).",
+    "ramp": "static raised cosine, monotone, weight[0]=weight[-1]=0 on the corridor, weight=1 on every row inside the first/last registered contact anchors",
+    "register_zones": true
+  },
+  "diagnostics": {
+    "report_seams_per_corridor": true,
+    "write_transition_evidence": true,
+    "note": "Per corridor, the merged adjacent pad/object steps and rotation speeds at the outer seams are written to transition evidence JSON next to the merged pair (add-only; existing handoff CSV columns and manifest fields are unchanged)."
+  }
+}

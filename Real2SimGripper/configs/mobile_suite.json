@@ -1,0 +1,76 @@
+{
+  "cases": {
+    "456": {
+      "stage0": "test/runs/stage0/short-gap-20261127/456/stage0_trace.npz",
+      "package": "examples/r1_multicontact/runs/contact-policy-20261117/headset/package-world-base-v2",
+      "video": "examples/456483158.mp4",
+      "sha256": {
+        "stage0": "c33e63d10abb0f2cf2fb4bae7b60a23489d50ab2d38480874b8b3056814350c8",
+        "video": "5bbe3bc8b3b22258ec14f675699c79bd7e533ba743a17318ae9c20816ba54fc2",
+        "pair": "d2a39cfa072c373aee486f370dbfc34877ff3e52404ffaca2f21ffd6c1f2d445",
+        "geometry": "9de9932c15b32ca73b8ad94894f674bb8ef5373208746d12e15c7a0617048c22"
+      }
+    },
+    "chairbottle": {
+      "stage0": "test/runs/stage0/short-gap-20261127/chairbottle/stage0_trace.npz",
+      "package": "test/runs/stage0/short-gap-20261127/chairbottle/planned-world-replay.KgboFqNe/package",
+      "video": "/cto_studio/linzhengan/mano_ws/HaWoR/example/chairbottle.mp4",
+      "source_cameras": "test/runs/stage2/chairbottle-real-fpv.hUaFm5Ds/vggt_source_cameras.npz",
+      "registered_cameras": "test/runs/stage2/chairbottle-real-fpv.hUaFm5Ds/registered_cameras_37frames.npz",
+      "sha256": {
+        "stage0": "544130c4c905e1859004ff642d919f92fa0d558bf1ae423a524b0160142b2bfc",
+        "video": "fd34647b98a32492e2bf1a13ac59f48364f1967fa79ae0f1e3669210c37e5cd9",
+        "pair": "729d7922303b6ddc35abc493185fe85428010d89396902cbf0f20499d79dc968",
+        "geometry": "6403dec73e0993639188fc17554692ececc4dd6f41ef342eb000b3812c7f850b",
+        "source_cameras": "49162c535ec7ae704970e7c1e93252749c87e63e16ea219d8f5d649b13b17513",
+        "registered_cameras": "5fc438f3545a2b484db46842590a7acb813cffb3b2571cd14e14852f0fd706c2"
+      }
+    },
+    "ep4": {
+      "stage0": "test/runs/stage0/short-gap-20261127/ep4/stage0_trace.npz",
+      "package": "examples/r1_multicontact/runs/wbc-20261117/ep4_pose10_confirm/package",
+      "video": "examples/file-003.mp4",
+      "sha256": {
+        "stage0": "b3877fcef5f8a482c5b5364b7b0f585336fcd1e3a57ee29958d62efe17959cd2",
+        "video": "ec3829d7ef36a16ec157c8d011665d68aa8bf480678e8f53c630d2d3950dcae2",
+        "pair": "e9117108fe90781207fde62b339569a39108700316bd020f52f9cbe89ef64254",
+        "geometry": "265c9ff2aef040b56dbc7f040d1b8ca260688e8c66a61382c7f6997fc84f49c1"
+      }
+    },
+    "hot3d": {
+      "stage0": "examples/r1_multicontact/runs/five-case-review/round4/hot3d/stage0-firstpass-v1/stage0_trace.npz",
+      "package": "test/runs/stage2/execution-handoff.QFlDMslX/hot3d/pair",
+      "video": "examples/r1_multicontact/runs/five-case-review/round2/regression-hot3d/hot3d_002078_214camera.mp4",
+      "sha256": {
+        "stage0": "c0750f4ff5711e45e8b8e13685c880b9c3d15adec58c1419080c3f23ceb8dc7a",
+        "video": "170db97030ad832aa7742ec96ed079425cae8c08376cab7de108e32079c2d71d",
+        "pair": "54ac6b0be85fab6dcf1c817acf0bf11836642ed6c1183d8668150d50ada13bed",
+        "geometry": "cf5d17a30d58684b44ddd677d3a96857ec6d2fe867a052dd31b87ed37c16e1b2"
+      }
+    },
+    "hoi4d": {
+      "stage0": "test/runs/stage2/HOI4D.dwfrun-c/stage0/stage0_trace.npz",
+      "package": "test/runs/stage2/execution-handoff.QFlDMslX/hoi4d/pair",
+      "video": "/cto_studio/linzhengan/dataset/hoi4d/mp4/ZY20210800001_H1_C5_N15_S57_s03_T1.mp4",
+      "sha256": {
+        "stage0": "fe7bb87cd88ec063eeb489b6e9487b499b6f8b8fd857c6460cba7ae25e7b1a3e",
+        "video": "0752cd076c7dc2cfa2131289d32b0745af4dd765a1c25fb5b3ad65198440a4fd",
+        "pair": "3b18e22f3e9c679130e72192aa1d5aeb8d218d1314e3d49ca5e343e9ce3ab6eb",
+        "geometry": "ea26861c610080d3883cfef8f79f3a9ada8609789f93172f579979cbfff998a9"
+      }
+    }
+  },
+  "runner_args": [
+    "--contact-policy",
+    "--speed",
+    ".5",
+    "--no-second-pass",
+    "--carry-path",
+    "source",
+    "--settled-release",
+    "--measured-lock-rejoin",
+    "--pink-acquire-ik",
+    "--no-head-ik"
+  ],
+  "physics_config": "configs/mobile_physics_gates.json"
+}

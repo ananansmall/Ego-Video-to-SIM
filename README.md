@@ -1,5 +1,7 @@
 # Ego-Video-to-SIM
 
+[Real2SimGripper 源码、Agent 目录和复现命令](Real2SimGripper/README.md) 随本分支一起下载。历史报告中的子仓链接继续对应当时的提交。
+
 从第一人称操作视频到机器人仿真的项目集合。将 HaWoR 手部重建与 RAS 场景重建融合，实现人手操作到 R1 机器人仿真的完整映射。
 
 ## Real2SimGripper 源码下载

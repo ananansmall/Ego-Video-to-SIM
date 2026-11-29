@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+/external/
+/test/runs/
+/output/
+/results/
+/checkpoints/
