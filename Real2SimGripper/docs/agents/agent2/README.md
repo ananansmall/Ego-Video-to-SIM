@@ -2,7 +2,7 @@
 
 [三路交接](../README.md) · [阶段合同](../../mobile/contract.md) · [数据格式](../../data/format.md)
 
-代码位置为 `pipeline/agent2/`，`hand/` 保留全段双手观测，`hoi/` 处理短接触窗。ViDiHand2 是生产链优先采用的双手 3D 输入，EgoFound3R 提供接触候选，其 3D 手保留在原片侧做拟合对照。用 Agent 1 的相机与世界注册，核对手侧、关节定义、腕点和尺度，交逐侧观测／补帧／缺失掩码。HOT3D `002078` 的官方双手和相机可给 Agent 3 做独立快测。 [ViDiHand2 GitHub、权重、源码版本与运行命令](../../../pipeline/dependencies/README.md#vidihand2)
+代码位置为 `pipeline/agent2/`，`hand/` 保留全段双手观测，`hoi/` 处理短接触窗。公共原片入口默认用 ViDiHand2 生成双手 3D，用 EgoFound3R 生成接触候选。两路按同一源帧、左右手和关节顺序交接。用 Agent 1 的相机与世界注册，核对手侧、关节定义、腕点和尺度，交逐侧观测／补帧／缺失掩码。HOT3D `002078` 的官方双手和相机可给 Agent 3 做独立快测。 [ViDiHand2 GitHub、权重、源码版本与运行命令](../../../pipeline/dependencies/README.md#vidihand2)
 
 接触候选按源帧绑定手侧和物体 ID，由原片、物体几何、运动或触觉证据确认。登记每个片段的证据和缺失。Agent 2 管理 AGILE／4D-HOF 的窗口组装、调用、原生结果和坐标注册。保留算法来源、手侧、版本和原生输出哈希。Agent 3 从这些窗口估计适配夹爪、生成执行 pair 并做物理验证。 [HOI 启动脚本](../../../pipeline/agent2/hoi/run_hoi.sh) · [固定源码与交接](../../../pipeline/dependencies/README.md)
 

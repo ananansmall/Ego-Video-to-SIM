@@ -3,11 +3,11 @@
 
 One public entry point for every generation step of run_video_to_r1.sh:
 
-  ef3r → ras_map → ras_mainv3 → register → stage0_trace → stage0_render →
+  ef3r → vidihand2 → ras_map → ras_mainv3 → register → stage0_trace → stage0_render →
   merge_pair → physics → audit → compose → report
 
 Responsibilities (mirrors run_video_to_r1.sh exactly):
-  - This script generates: EF3R inference, the RAS map, the RAS scene,
+  - This script generates: EF3R contacts, ViDiHand2 two-hand observations, the RAS map and scene,
     registration, the Stage 0 trace/render, the merged AGILE pair, the physics
     run (through R1_RUNNER / --runner), the composed video and the report.
   - External inputs, waited for and never generated here: the sample config
@@ -51,7 +51,7 @@ STAGE1 = HERE / "agent3" / "stage1"
 SCRIPTS = REPO / "scripts"
 R1_MULTICONTACT = HERE / "agent3" / "stage2"
 WEAK_HASH_LIMIT = 512 * 1024 * 1024  # files above this get a size+mtime identity
-STAGES = ("ef3r", "ras_map", "ras_mainv3", "register", "stage0_trace", "stage0_render",
+STAGES = ("ef3r", "vidihand2", "ras_map", "ras_mainv3", "register", "stage0_trace", "stage0_render",
           "merge_pair", "physics", "audit", "compose", "report")
 # audit_contact_replay.py writes these next to the physics trace; they belong to
 # the audit stage, not to a physics cache entry.
@@ -173,6 +173,7 @@ class Pipeline:
         self.out = Path(args.out).resolve()
         self.video = Path(args.video).resolve() if args.video else None
         self.config = self._resolve_config()
+        self.vidihand_root = Path(os.environ.get("VIDIHAND2_ROOT", REPO / "external" / "ViDiHand2")).resolve()
         self.package = Path(args.package).resolve() if args.package else None
         self.source_cameras = args.source_cameras.resolve() if args.source_cameras else None
         self.retarget = (args.retarget_package or self.out / "retarget").resolve()
@@ -275,7 +276,7 @@ class Pipeline:
             current = file_identity(source / rel)
             if recorded.get("kind") == "sha256" and current.get("sha256") != recorded.get("sha256"):
                 return False, f"cache entry file changed: {rel}"
-        target = self.out / "physics" if stage == "physics" else self.out / stage
+        target = self.out / ("registration" if stage == "register" else stage)
         target.mkdir(parents=True, exist_ok=True)
         import shutil
         for rel in entry.get("files", {}):
@@ -285,8 +286,14 @@ class Pipeline:
         plan = self._stage_identity(stage)
         if plan is None:
             return False, "cache entry inputs no longer computable"
+        if stage in ("vidihand2", "register"):
+            if not all(path.is_file() for path in plan["key_outputs"]):
+                return False, "cache entry did not restore the required outputs"
+            output_identities = self._record_outputs(plan["key_outputs"])
+        else:
+            output_identities = entry.get("output_identities", {})
         self._write_identity(stage, plan, identity_key(plan["identity_payload"]),
-                             entry.get("output_identities", {}),
+                             output_identities,
                              f"restored from {entry['source_dir']} (cache hit, no recompute)")
         return True, f"restored {len(entry.get('files', {}))} files from {source}"
 
@@ -327,9 +334,24 @@ class Pipeline:
                         {"video": file_identity(self.video),
                          "checkpoint": file_identity(checkpoint) if checkpoint.is_file()
                          else {"path": str(checkpoint), "missing": True}},
-                        {"device": "cuda", "gpu": os.environ.get("EF3R_GPU", "0")},
+                        {"device": "cuda", "gpu": os.environ.get("EF3R_GPU", os.environ.get("CUDA_VISIBLE_DEVICES", "0"))},
                         Path(root) / "infer_marker_video.py",
                         [self.out / "ef3r" / "inference_output.pt"])
+        if stage == "vidihand2":
+            ef3r = self.out / "ef3r" / "inference_output.pt"
+            adapter = HAND / "run_vidihand2.py"
+            files = [self.vidihand_root / name for name in (
+                "vidihand_v2/inference.py", "vidihand_v2/config.yaml", "utils/io.py", "utils/mano.py",
+                "checkpoints/vidihand_v2/vdm.safetensors", "checkpoints/vidihand_v2/projector.safetensors",
+                "checkpoints/mano/MANO_RIGHT.pkl")]
+            if self.video is None or not ef3r.is_file() or not all(path.is_file() for path in files):
+                return None
+            inputs = {"video": file_identity(self.video), "ef3r": file_identity(ef3r),
+                      "adapter": file_identity(adapter)}
+            inputs.update({str(path.relative_to(self.vidihand_root)): file_identity(path) for path in files})
+            return plan(stage, inputs, {"fit_mano": False}, adapter,
+                        [self.out / stage / name for name in (
+                            "prediction.npz", "hand_observations.npz", "inference_summary.json")])
         if stage == "ras_map":
             if self.video is None:
                 return None
@@ -364,11 +386,18 @@ class Pipeline:
             alignment = self.out / "ras" / "coordinate_alignment.json"
             if not (ef3r_out.is_file() and ras_map.is_file() and alignment.is_file()):
                 return None
-            return plan(stage,
-                        {"video": file_identity(self.video), "ef3r": file_identity(ef3r_out),
-                         "ras_map": file_identity(ras_map), "ras_alignment": file_identity(alignment)},
-                        {"max_heldout_mm": 50., "max_heldout_deg": 8.},
-                        HAND / "register_video_observations.py",
+            adapter = HAND / "register_video_observations.py"
+            inputs = {"video": file_identity(self.video), "ef3r": file_identity(ef3r_out),
+                      "ras_map": file_identity(ras_map), "ras_alignment": file_identity(alignment),
+                      "adapter": file_identity(adapter)}
+            if self.args.hand_source == "vidihand2":
+                observations = self.out / "vidihand2" / "hand_observations.npz"
+                if not observations.is_file():
+                    return None
+                inputs["hand_observations"] = file_identity(observations)
+            return plan(stage, inputs,
+                        {"max_heldout_mm": 50., "max_heldout_deg": 8., "hand_source": self.args.hand_source},
+                        adapter,
                         [self.out / "registration" / name for name in (
                             "registration.json", "registered_hands.npz", "registered_cameras.npz")])
         if stage == "stage0_trace":
@@ -512,7 +541,7 @@ class Pipeline:
         raise ValueError(f"unknown stage {stage}")
 
     def _blocked_reason(self, stage):
-        if stage in ("ef3r", "ras_map", "ras_mainv3", "register", "compose", "stage0_render") and self.video is None:
+        if stage in ("ef3r", "vidihand2", "ras_map", "ras_mainv3", "register", "compose", "stage0_render") and self.video is None:
             return "no --video given"
         env_requirements = {"ef3r": ("EF3R_ROOT", "EF3R_PY"), "ras_map": ("RAS_ROOT", "RAS_PY", "RAS_MAP_SCRIPT", "RAS_CHECKPOINT"),
                             "ras_mainv3": ("RAS_ROOT", "RAS_PY", "RAS_VLM")}
@@ -522,6 +551,12 @@ class Pipeline:
                 return f"waiting for environment: {', '.join(missing)}"
             if stage == "ras_mainv3" and not (Path(os.environ["RAS_ROOT"]) / "mainv3.py").is_file():
                 return f"{os.environ['RAS_ROOT']}: no mainv3.py (ReplicateAnyScene submodule not initialised)"
+        if stage == "vidihand2":
+            if not (self.out / "ef3r" / "inference_output.pt").is_file():
+                return "waiting for same-video EgoFound3R inference_output.pt"
+            return f"waiting for ViDiHand2 source and V2 checkpoints at {self.vidihand_root}"
+        if stage == "register":
+            return "waiting for EgoFound3R, RAS alignment and the selected hand observations"
         if stage == "stage0_trace" and self.config is None:
             return (f"waiting for the sample input configuration at {self.out / 'sample_config.json'} "
                     "(frames, object, supports, stance, grasp); pass --config or SAMPLE_CONFIG")
@@ -553,11 +588,19 @@ class Pipeline:
         # $RAS_FROZEN_MAP to reuse the cached ras_raw.npz.
         env["RAS_FROZEN_MAP"] = str(self.out / "ras_map" / "ras_raw.npz")
         if stage == "ef3r":
-            env.update(CUDA_VISIBLE_DEVICES=env.get("EF3R_GPU", "0"))
+            env.update(CUDA_VISIBLE_DEVICES=env.get("EF3R_GPU", env.get("CUDA_VISIBLE_DEVICES", "0")))
             return [os.environ["EF3R_PY"], "infer_marker_video.py", "--video-path", str(self.video),
                     "--output-dir", str(self.out / "ef3r"), "--device", "cuda",
                     "--checkpoint", str(Path(os.environ["EF3R_ROOT"]) / "checkpoints" / "EgoFound3R.pt")], \
                    os.environ["EF3R_ROOT"], env, False
+        if stage == "vidihand2":
+            env["PYTHONPATH"] = str(self.vidihand_root)
+            if "VIDIHAND2_GPU" in env:
+                env["CUDA_VISIBLE_DEVICES"] = env["VIDIHAND2_GPU"]
+            env["HF_HUB_OFFLINE"] = "1"
+            return [os.environ.get("VIDIHAND2_PY", self.r1_py), str(HAND / "run_vidihand2.py"),
+                    "--video", str(self.video), "--ef3r", str(self.out / "ef3r" / "inference_output.pt"),
+                    "--out", str(self.out / stage)], str(self.vidihand_root), env, False
         if stage == "ras_map":
             ras_root = os.environ["RAS_ROOT"]
             env.update(CUDA_VISIBLE_DEVICES=env.get("RAS_GPU", "0"),
@@ -574,11 +617,14 @@ class Pipeline:
                     "--max-frames", env.get("RAS_MAX_FRAMES", "50"),
                     "--vlm_checkpoint", os.environ["RAS_VLM"]], ras_root, env, False
         if stage == "register":
-            return [self.r1_py, str(HAND / "register_video_observations.py"),
+            argv = [self.r1_py, str(HAND / "register_video_observations.py"),
                     "--video", str(self.video), "--ef3r", str(self.out / "ef3r" / "inference_output.pt"),
                     "--ras-map", str(self.out / "ras_map" / "ras_raw.npz"),
                     "--ras-alignment", str(self.out / "ras" / "coordinate_alignment.json"),
-                    "--out", str(self.out / "registration")], str(REPO), env, False
+                    "--out", str(self.out / "registration")]
+            if self.args.hand_source == "vidihand2":
+                argv += ["--hand-observations", str(self.out / "vidihand2" / "hand_observations.npz")]
+            return argv, str(REPO), env, False
         if stage == "stage0_trace":
             return [self.r1_py, str(STAGE0 / "stage0_trace.py"), "--config", str(self.config),
                     "--out", str(self.out / "stage0")], str(REPO), env, False
@@ -666,6 +712,12 @@ class Pipeline:
                 raise SystemExit(f"--register-cache {spec}: stage inputs are not available/complete")
             identity = identity_key(plan["identity_payload"])
             produced_dir = Path(produced).resolve()
+            if stage in ("vidihand2", "register"):
+                receipt = self._load_json(produced_dir.parent / ".pipeline" / f"{stage}.identity.json", {})
+                outputs = [produced_dir / path.name for path in plan["key_outputs"]]
+                if (receipt.get("identity") != identity or not all(path.is_file() for path in outputs)
+                        or receipt.get("outputs") != self._record_outputs(outputs)):
+                    raise SystemExit(f"--register-cache {spec}: outputs or stage identity do not match")
             files = {p.relative_to(produced_dir).as_posix(): file_identity(p)
                      for p in sorted(produced_dir.rglob("*")) if p.is_file()}
             if stage == "physics":
@@ -693,10 +745,15 @@ class Pipeline:
             raise SystemExit("This run contains a Stage 0 handoff; supply its inputs or use a fresh directory")
         self.check_source_video()
         selected = [s for s in STAGES if not self.args.stages or s in self.args.stages]
+        if self.args.hand_source == "egofound3r":
+            selected = [s for s in selected if s != "vidihand2"]
         unknown = set(self.args.stages or []) - set(STAGES)
         if unknown:
             raise SystemExit(f"unknown stages: {sorted(unknown)}; known: {STAGES}")
         for stage in selected:
+            if stage == "register" and self.status.get("vidihand2", {}).get("state") == "blocked":
+                self.status[stage] = {"state": "blocked", "reason": "ViDiHand2 observations unavailable"}
+                continue
             if self.handoff and stage in ("physics", "audit", "compose", "report"):
                 manifest = self.out / "pair" / "agile_pair_manifest.json"
                 data = self._load_json(manifest, {})
@@ -729,8 +786,9 @@ class Pipeline:
                 if (matched or any(path.exists() for path in plan["key_outputs"])) and not (matched and complete):
                     self.status[stage] = {"state": "failed", "reason": "stale or incomplete handoff run; use a fresh output directory"}
                     break
-            camera_compose = stage == "compose" and self.source_cameras is not None
-            if matched and camera_compose:
+            strict_resume = (stage in ("vidihand2", "register")
+                             or stage == "compose" and self.source_cameras is not None)
+            if matched and strict_resume:
                 recorded = self._load_json(self._identity_file(stage), {}).get("outputs", {})
                 matched = all(path.is_file() and file_identity(path) == recorded.get(path.name)
                               for path in plan["key_outputs"])
@@ -738,7 +796,7 @@ class Pipeline:
                 self.status[stage] = {"state": "skipped_identity_match", "identity": identity}
                 print(f"[{stage}] SKIP: identity matches ({identity[:16]}…)")
                 continue
-            if not camera_compose and all(path.is_file() for path in plan["key_outputs"]):
+            if not strict_resume and all(path.is_file() for path in plan["key_outputs"]):
                 self.status[stage] = {"state": "skipped_preexisting",
                                       "note": "outputs exist but no matching identity record; "
                                               "treated like run_video_to_r1.sh existence checks",
@@ -773,6 +831,9 @@ class Pipeline:
                     self.status[stage] = {"state": "failed", "reason": "runner did not attest the merged pair and produce a trace"}
                     break
             recorded = list(plan["key_outputs"])
+            if strict_resume and not all(path.is_file() for path in recorded):
+                self.status[stage] = {"state": "failed", "reason": "expected stage outputs are missing"}
+                break
             if stage == "physics":
                 recorded.append(find_physics_trace(self.out / "physics")
                                 or self.out / "physics" / "multicontact_trace.npz")
@@ -810,6 +871,8 @@ def main():
     parser.add_argument("--video", type=Path, help="original source video (optional for "
                         "partial resumes that start from an existing pair package)")
     parser.add_argument("--out", type=Path, required=True, help="run directory")
+    parser.add_argument("--hand-source", choices=("vidihand2", "egofound3r"),
+                        default="vidihand2", help="hand 3D provider for original-video registration")
     parser.add_argument("--config", type=Path, help="sample input configuration JSON "
                         "(default SAMPLE_CONFIG env or <out>/sample_config.json)")
     parser.add_argument("--package", type=Path, help="pair package directory (paired_targets.npz "
@@ -841,6 +904,8 @@ def main():
     args = parser.parse_args()
     if args.package and (args.handoff_stage0 or args.retarget_package or args.contact_windows):
         parser.error("handoff execution uses the newly merged package under --out/pair")
+    if args.hand_source == "egofound3r" and "vidihand2" in (args.stages or ()):
+        parser.error("the vidihand2 stage requires --hand-source vidihand2")
     pipeline = Pipeline(args)
     pipeline.register_cache()
     pipeline.run()

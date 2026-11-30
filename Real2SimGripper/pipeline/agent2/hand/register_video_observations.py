@@ -1,4 +1,4 @@
-"""Register EgoFound3R observations to the gravity-aligned RAS world."""
+"""Register same-video hand observations to the gravity-aligned RAS world."""
 
 import argparse
 import hashlib
@@ -49,6 +49,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--video', type=Path, required=True)
     parser.add_argument('--ef3r', type=Path, required=True, help='EgoFound3R inference_output.pt for the source video')
+    parser.add_argument('--hand-observations', type=Path, help='ViDiHand2 joints with joined EgoFound3R contact evidence')
     parser.add_argument('--ras-map', type=Path, required=True, help='RAS map NPZ with exact source_frames and raw w2c')
     parser.add_argument('--ras-alignment', type=Path, required=True, help='RAS coordinate_alignment.json for that map')
     parser.add_argument('--out', type=Path, required=True)
@@ -98,30 +99,62 @@ def main():
     print(f'Aligned {len(frames)} cameras, held-out P95 {p95_mm:.1f} mm / {p95_deg:.1f}°', flush=True)
     if not accepted:
         raise SystemExit('Cross-module registration exceeds the requested tolerances')
-    joints = np.asarray(ef['hand_joint_xyz_metric_full'], dtype=float)
-    hand_valid = np.asarray(ef['hand_metric_valid_full'], dtype=bool) & ef_valid[:, None]
-    filled = np.asarray(ef['hand_missing_fill_full'], dtype=bool)
-    contact = np.asarray(ef['joint_contact_logits'], dtype=float)
-    # World origin and orientation follow RAS. Scale both RAS geometry and its
-    # origin offset to metres before joining any object observations.
-    ef_centers = camera_center(ef_extrinsics)
-    ef_world = np.einsum('nji,nhkj->nhki', ef_extrinsics[:, :3, :3], joints)
-    ef_world += ef_centers[:, None, None, :]
-    world_joints = rot.apply(ef_world.reshape(-1, 3)).reshape(joints.shape) + shift / scale
     timestamps = np.asarray(ef['timestamps_sec'], dtype=float)
     camera_valid = ef_valid & np.isfinite(ef_extrinsics).all(axis=(1, 2))
+    # The virtual world uses RAS orientation and origin, with metres as its unit.
+    cameras = world_camera_poses(ef_extrinsics, camera_valid, rot, shift / scale)
     digest = hashlib.sha256()
     with args.video.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
+    video_sha256 = digest.hexdigest()
+    contact = ef['joint_contact_logits'].float().numpy()
+    ef_hand_valid = np.asarray(ef['hand_metric_valid_full'], dtype=bool)
+    contact_valid = ef_hand_valid & np.isfinite(contact).all(axis=-1)
+    contact_candidate = contact_valid & (contact >= 0).any(axis=-1)
+    if args.hand_observations:
+        with np.load(args.hand_observations, allow_pickle=False) as hand:
+            if (hand['video_sha256'].item() != video_sha256
+                    or hand['hand_source'].item() != 'ViDiHand2'
+                    or hand['contact_source'].item() != 'EgoFound3R'
+                    or hand['joint_order'].item() != 'openpose'
+                    or not np.array_equal(hand['hand_side'], ['left', 'right'])
+                    or not np.array_equal(hand['source_frames'], ef_frames)
+                    or not np.array_equal(hand['timestamps_s'], timestamps)
+                    or not np.array_equal(hand['contact_logits'], contact, equal_nan=True)
+                    or not np.array_equal(hand['contact_valid'], contact_valid)
+                    or not np.array_equal(hand['contact_candidate'], contact_candidate)):
+                raise ValueError('ViDiHand2 observations are not bound to this video and EgoFound3R contact output')
+            joints = hand['joints_camera_m']
+            observed = hand['valid']
+        if (joints.shape != (len(ef_frames), 2, 21, 3)
+                or observed.shape != (len(ef_frames), 2) or observed.dtype != bool
+                or not np.isfinite(joints[observed]).all()):
+            raise ValueError('Invalid ViDiHand2 two-hand observation shape or mask')
+        filled = np.zeros_like(observed)
+        hand_source = 'ViDiHand2'
+    else:
+        joints = ef['hand_joint_xyz_metric_full'].float().numpy()
+        observed = ef_hand_valid
+        filled = np.asarray(ef['hand_missing_fill_full'], dtype=bool)
+        hand_source = 'EgoFound3R'
+    hand_valid = observed & camera_valid[:, None]
+    world_joints = np.einsum('fij,fhkj->fhki', cameras[:, :3, :3], joints)
+    world_joints += cameras[:, None, None, :3, 3]
+    if args.hand_observations:
+        world_joints[~hand_valid] = np.nan
+    report.update(hand_source=hand_source, contact_source='EgoFound3R',
+                  hand_observations=str(args.hand_observations.resolve()) if args.hand_observations else None)
+    (args.out / 'registration.json').write_text(json.dumps(report, indent=2) + '\n')
     np.savez_compressed(args.out / 'registered_cameras.npz', source_frames=ef_frames,
-                        video_sha256=digest.hexdigest(),
-                        timestamps_s=timestamps, valid=camera_valid,
-                        T_world_camera=world_camera_poses(ef_extrinsics, camera_valid, rot, shift / scale))
+                        video_sha256=video_sha256, timestamps_s=timestamps, valid=camera_valid,
+                        T_world_camera=cameras)
     np.savez_compressed(args.out / 'registered_hands.npz', source_frames=ef_frames,
-                        timestamps_s=timestamps,
+                        video_sha256=video_sha256, timestamps_s=timestamps,
                         world_joints=world_joints, valid=hand_valid, filled=filled,
-                        contact_logits=contact)
+                        contact_logits=contact, contact_valid=contact_valid,
+                        contact_candidate=contact_candidate, hand_source=hand_source,
+                        contact_source='EgoFound3R', hand_side=np.array(['left', 'right']), joint_order='openpose')
 
 
 if __name__ == '__main__':

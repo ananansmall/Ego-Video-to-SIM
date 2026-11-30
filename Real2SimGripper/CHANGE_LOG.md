@@ -1,3 +1,18 @@
+## [2026-11-30] Agent 2 双手与接触接入公共原片入口
+
+**类型**: 新增与修改
+**影响范围**: Agent 2 推理、同帧注册和缓存
+
+### 修改内容
+- pipeline/agent2/hand/run_vidihand2.py 迁移 HOT3D 复现逻辑，输入同片内参，用 ViDiHand2 导出左右手 3D，用 EgoFound3R 保留独立接触候选。
+- pipeline/video_to_r1.py 串行调度两模型，核对输入身份和输出哈希，支持同目录恢复与跨目录缓存。旧 EgoFound3R 3D 路径由 --hand-source egofound3r 使用。
+- pipeline/agent2/hand/register_video_observations.py 保留同片外参与米制 RAS 注册，校验并保存双手与接触来源。
+- pipeline/dependencies/README.md 和 docs/agents/agent2/README.md 更新安装、权重、两种运行方式和证据。
+
+### 验证结果
+- HOT3D 002088 逐帧核对左右手和接触候选，验证同目录命中、输出哈希不变及跨目录恢复。
+- 已知 RAS 变换的夹具恢复正确，米制双手与同帧接触字段验证通过。公共失败状态与接触窗合并冒烟通过。
+
 ## [2026-11-30] 单卡部署短测与目录状态复核
 
 **类型**: 文档和验证
