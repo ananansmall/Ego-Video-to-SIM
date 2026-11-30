@@ -361,6 +361,7 @@
     "third_party/RoboTwin/envs/utils/rand_create_actor.py": "6c409ff1d97528b9dc654d39cc34683f51af6e797c1c5d92c076c29c09f9bedb",
     "third_party/RoboTwin/envs/utils/rand_create_cluttered_actor.py": "87199b296e199b91701365f94247ee593946eb6b4567ba2e4f7af6960560d41a",
     "third_party/RoboTwin/envs/utils/save_file.py": "8922f52adca31b73ac30701624eb0d917cb94b8703630bfdd371db39099284c9",
-    "third_party/RoboTwin/envs/utils/transforms.py": "b8ec2a27275868dc476ca1e2c2c8264fdc2f8a907278ed531b53d13e82b338ca"
+    "third_party/RoboTwin/envs/utils/transforms.py": "b8ec2a27275868dc476ca1e2c2c8264fdc2f8a907278ed531b53d13e82b338ca",
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   }
 }
