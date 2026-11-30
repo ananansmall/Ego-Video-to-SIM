@@ -1,0 +1,110 @@
+diff --git a/optimization/pipelines/trainer.py b/optimization/pipelines/trainer.py
+index 8215eec..eeed910 100644
+--- a/optimization/pipelines/trainer.py
++++ b/optimization/pipelines/trainer.py
+@@ -269,6 +269,21 @@ class Runner:
+     def render_meshes(self, camtoworlds, Ks, width, height, frame_id,
+                       random_bkgd=False, render_objects=None, require_normal=False,
+                       hard_rasterization=False):
++        # [ee17-mem] AGILE_RENDER_MAX_PIX: 渲染分辨率上限 (像素总数)。超限时按
++        # 比例缩水渲染 + K 同步缩放, 输出上采样回全分辨率 —— 1920x970 全分辨率
++        # raster (fpp=48) 单 normals 张量 ~1GiB, 40G 卡 OOM; 456 链 720x1280 可跑,
++        # 故 cap 默认取其等效 0.92MP。默认 env 不设 = 0 = 原行为。
++        _max_pix = int(os.environ.get("AGILE_RENDER_MAX_PIX", "0") or 0)
++        _h0, _w0 = int(height), int(width)
++        if _max_pix > 0 and _h0 * _w0 > _max_pix:
++            _s = (_max_pix / float(_h0 * _w0)) ** 0.5
++            height = max(int(_h0 * _s) // 2 * 2, 64)
++            width = max(int(_w0 * _s) // 2 * 2, 64)
++            Ks = Ks.clone()
++            Ks[..., 0, 0] *= width / _w0
++            Ks[..., 0, 2] *= width / _w0
++            Ks[..., 1, 1] *= height / _h0
++            Ks[..., 1, 2] *= height / _h0
+         cameras = convert_camtoworld_to_pytorch3d_cameras(
+             camtoworlds, Ks, height, width, self.device
+         )
+@@ -277,6 +292,28 @@ class Runner:
+             require_normal=require_normal,
+             force_hard_rasterization=hard_rasterization,
+         )
++        if _h0 * _w0 > height * width:
++            def _up_res(t, mode="bilinear"):
++                if t is None or not torch.is_tensor(t) or t.dim() < 3:
++                    return t
++                q = t.permute(0, 3, 1, 2).float()
++                if mode == "bilinear":
++                    q = F.interpolate(q, size=(_h0, _w0), mode=mode,
++                                      align_corners=False)
++                else:
++                    q = F.interpolate(q, size=(_h0, _w0), mode=mode)
++                return q.to(t.dtype).permute(0, 2, 3, 1)
++
++            for _k in ("colors", "alpha", "depth", "zbuf", "normals"):
++                if _k in render_output:
++                    render_output[_k] = _up_res(render_output[_k])
++            if "pix_to_face" in render_output and torch.is_tensor(
++                    render_output["pix_to_face"]):
++                _pf = render_output["pix_to_face"].float()
++                _pf = F.interpolate(_pf.permute(0, 3, 1, 2), size=(_h0, _w0),
++                                    mode="nearest")
++                render_output["pix_to_face"] = (_pf.permute(0, 2, 3, 1)
++                                                .round().long())
+ 
+         colors = render_output['colors']
+         alpha = render_output['alpha']
+diff --git a/optimization/utils/visualization.py b/optimization/utils/visualization.py
+index 6b6b2b8..299bd40 100644
+--- a/optimization/utils/visualization.py
++++ b/optimization/utils/visualization.py
+@@ -1,5 +1,15 @@
+ import numpy as np
+ import cv2
++
++def _safe_circle(img, center, radius, color, thickness):
++    try:
++        x, y = int(round(float(center[0]))), int(round(float(center[1])))
++        if not (np.isfinite(x) and np.isfinite(y)):
++            return
++        cv2.circle(img, (x, y), int(radius), color, int(thickness))
++    except (cv2.error, ValueError, TypeError):
++        pass
++
+ import torch
+ import open3d as o3d
+ import os
+@@ -104,9 +114,12 @@ def make_vis_image(
+             sim_colors = cv2.applyColorMap(sim_values, cv2.COLORMAP_JET)[..., ::-1]  # [N, 1, 3], BGR->RGB
+             random_indices = np.random.permutation(feature_visible_pts.shape[0])
+             for i in random_indices:
+-                x, y = feature_visible_pts[i]
+-                x, y = int(x), int(y)
+-                cv2.circle(vis_image, (x, y), 2, sim_colors[i, 0].tolist(), -2)
++                try:                          # [ee17] cv2 类型/NaN 全防御 (可视化非必需)
++                    x, y = feature_visible_pts[i]
++                    _safe_circle(vis_image, (int(round(float(x))), int(round(float(y)))),
++                               2, sim_colors[i, 0].tolist(), -2)
++                except (cv2.error, ValueError, TypeError):
++                    continue
+         right_up = vis_image
+     else:
+         right_up = np.zeros_like(rgb_overlay)
+@@ -172,7 +185,7 @@ def visualize_2d_points(image: np.ndarray, # [H, W, 3], [0, 255]
+             color_vis = (color * lightness[i]).astype(np.int32).tolist()
+         else:
+             color_vis = color
+-        cv2.circle(vis_image, (x, y), radius, color_vis, -1)
++        _safe_circle(vis_image, (x, y), radius, color_vis, -1)
+     return vis_image
+ 
+ 
+diff --git a/preprocessing/depth_contract.py b/preprocessing/depth_contract.py
+index 6848fc4..5c7d855 100644
+--- a/preprocessing/depth_contract.py
++++ b/preprocessing/depth_contract.py
+@@ -11,4 +11,4 @@ def alignment_depth_mask(depth_m, hand_mask, mano_mask):
+         raise ValueError("Depth and hand masks must have identical shapes")
+     # 65535 is also the legacy exporter's clipping value for infinity.
+     return ((hand_mask > 0) & (mano_mask > 0) & np.isfinite(depth_m)
+-            & (depth_m > 0) & (depth_m < 65.535))
++            & (depth_m > 0) & (depth_m < 65535))

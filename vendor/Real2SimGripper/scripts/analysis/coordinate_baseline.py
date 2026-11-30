@@ -6,14 +6,14 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import agentic_agent as A
 import agentic_optimize as AO
 import pipeline as PIPE
 
 
 def main():
-    out = ROOT / 'results/ik_agent_20261022'
+    out = ROOT / 'archive/legacy-root/results/ik_agent_20261022'
     control = json.loads((out/'without_gt.json').read_text())
     cfg, seed = control['cfg'], control['seed']
     assert control['status']=='complete' and control['n_eval']==5
@@ -35,7 +35,7 @@ def main():
                   seed=seed,cfg=cfg,source_sha256=sha,search_s=time.perf_counter()-start,
                   best=best,history=history,mode='coordinate',ik_seeds=4)
     (out/'coordinate.json').write_text(json.dumps(report,indent=2))
-    AO.CACHE_JSON = str(ROOT/'results/agentic_optimize_cache.json')
+    AO.CACHE_JSON = str(ROOT/'archive/legacy-root/results/agentic_optimize_cache.json')
     merged = AO.load_cache()
     merged.update(cache)
     AO.save_cache(merged)

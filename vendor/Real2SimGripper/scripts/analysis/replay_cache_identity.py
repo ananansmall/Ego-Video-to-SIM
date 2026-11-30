@@ -8,7 +8,7 @@ import sys
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, os.environ.get('IK_AGENT_SCRIPTS', str(ROOT / 'scripts')))
+sys.path.insert(0, os.environ.get('IK_AGENT_SCRIPTS', str(ROOT / 'scripts/compat')))
 import agentic_agent as A
 import agentic_optimize as AO
 from agent_tools import AgentTools

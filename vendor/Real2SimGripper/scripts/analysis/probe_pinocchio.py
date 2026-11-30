@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import numpy as np
 import robotwin_r1_duck_grasp as G
 import pinocchio
@@ -56,7 +56,7 @@ def main():
     report = dict(pinocchio_version=pinocchio.__version__, checks=rows,
                   result='PASS', solver_changed=False,
                   method='body Jacobian rotated to world, including gripper pad offset')
-    (ROOT/'results/ik_agent_20261022/pinocchio_probe.json').write_text(json.dumps(report,indent=2))
+    (ROOT/'archive/legacy-root/results/ik_agent_20261022/pinocchio_probe.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report), flush=True)
 
 

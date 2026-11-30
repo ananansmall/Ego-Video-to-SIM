@@ -6,7 +6,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import numpy as np
 import pipeline as PIPE
 
@@ -16,7 +16,7 @@ class ProbeFinished(Exception):
 
 
 def main():
-    cfg = PIPE.load_task(str(ROOT / 'configs/duck_to_plate.json'))
+    cfg = PIPE.load_task(str(ROOT / 'configs/tabletop/duck_to_plate.json'))
     source = inspect.getsource(PIPE.G.solve_ik)
     source = source.replace('    best, bx = None, x0.copy()',
                             '    seed_stats = []\n    best, bx = None, x0.copy()')
@@ -47,7 +47,7 @@ def main():
                 rows.append(dict(seeds=seeds, tol=tol, cost=float(c),
                                  elapsed_s=time.perf_counter()-start, per_seed=stats))
             assert np.array_equal(*sols), f'early threshold changed grasp solution at {seeds}'
-        path = ROOT / 'results/ik_agent_20261022/convergence_probe.json'
+        path = ROOT / 'archive/legacy-root/results/ik_agent_20261022/convergence_probe.json'
         path.write_text(json.dumps(rows, indent=2))
         print('PROBE_RESULT', json.dumps(rows), flush=True)
         raise ProbeFinished()

@@ -8,8 +8,8 @@ verifier 进库就永久污染后续任务。我们的改法: 入库前测它与
 """
 import os as _os, sys as _sys
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
-_sys.path.insert(0, _os.path.dirname(_HERE))          # scripts/
-_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "results")
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_HERE), "compat"))          # scripts/compat/
+_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "archive/legacy-root/results")
 _CACHE = _os.path.join(_RESULTS, "agentic_optimize_cache.json")
 import json, numpy as np
 from scipy.stats import pointbiserialr, mannwhitneyu

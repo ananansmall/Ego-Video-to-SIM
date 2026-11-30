@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import pipeline as PIPE
 
 
@@ -21,7 +21,7 @@ def main():
     # A queued and a manual invocation may request the same expensive experiment.
     output_lock = open(a.output + '.lock', 'a')
     fcntl.flock(output_lock, fcntl.LOCK_EX)
-    cfg = PIPE.load_task(str(ROOT / 'configs/duck_to_plate.json'))
+    cfg = PIPE.load_task(str(ROOT / 'configs/tabletop/duck_to_plate.json'))
     params = dict(plate_geom='geometry_8', time_scale=3.0, grip_open_q=0.05,
                   place_t=0.0, place_hover=0.07, base_xy=[0.30, -0.38])
     params['ik_seeds'] = a.seeds

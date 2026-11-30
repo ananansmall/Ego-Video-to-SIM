@@ -1,0 +1,6 @@
+# Separate Python 3.12 worker environment
+pin==4.1.0
+pin-pink==4.4.0
+qpsolvers==4.12.0
+daqp==0.8.7
+numpy==2.4.6

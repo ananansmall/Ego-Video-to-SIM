@@ -12,13 +12,13 @@
 """
 import os as _os, sys as _sys
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
-_sys.path.insert(0, _os.path.dirname(_HERE))          # scripts/
-_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "results")
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_HERE), "compat"))          # scripts/compat/
+_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "archive/legacy-root/results")
 _CACHE = _os.path.join(_RESULTS, "agentic_optimize_cache.json")
 import os as _os, sys as _sys
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
-sys.path.insert(0, _os.path.dirname(_HERE))          # scripts/
-_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "results")
+sys.path.insert(0, _os.path.join(_os.path.dirname(_HERE), "compat"))          # scripts/compat/
+_RESULTS = _os.path.join(_os.path.dirname(_os.path.dirname(_HERE)), "archive/legacy-root/results")
 _CACHE = _os.path.join(_RESULTS, "agentic_optimize_cache.json")
 import json
 import os
@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = _CACHE
-OUT = os.path.join(HERE, "agentic_replay_frames", "demo_fidelity.png")
+OUT = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "outputs", "legacy-agent", "agentic_replay_frames", "demo_fidelity.png")
 
 PLATE = np.array([0.18396, 0.22788])      # geometry_8 盘心（仿真系）
 EXT = np.array([0.2504, 0.2513])          # 盘包围盒尺寸

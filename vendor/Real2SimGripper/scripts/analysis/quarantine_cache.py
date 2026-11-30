@@ -6,13 +6,13 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import agentic_optimize as AO
 
 
 def main():
-    path = ROOT / 'results/agentic_optimize_cache.json'
-    out = ROOT / 'results/ik_agent_20261022'
+    path = ROOT / 'archive/legacy-root/results/agentic_optimize_cache.json'
+    out = ROOT / 'archive/legacy-root/results/ik_agent_20261022'
     backup = out / 'cache_before_cleanup.json'
     if backup.exists():
         raise FileExistsError(backup)

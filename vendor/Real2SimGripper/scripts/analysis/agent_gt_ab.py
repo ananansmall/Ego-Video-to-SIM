@@ -7,7 +7,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import agentic_agent as A
 import agentic_optimize as AO
 from agent_tools import AgentTools
@@ -27,7 +27,7 @@ def main():
     report_path = out / (a.arm + '.json')
     if report_path.exists() or (out / (a.arm + '_cache.json')).exists():
         raise FileExistsError(report_path)
-    cfg = PIPE.load_task(str(ROOT / 'configs/duck_to_plate.json'))
+    cfg = PIPE.load_task(str(ROOT / 'configs/tabletop/duck_to_plate.json'))
     cfg['robot']['base_xy'] = [0.12, -0.40]
     cfg.setdefault('tuning', {})['ik_seeds'] = 4
     PIPE.apply_adapters(cfg)

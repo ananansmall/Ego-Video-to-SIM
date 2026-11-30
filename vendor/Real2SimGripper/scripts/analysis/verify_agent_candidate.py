@@ -7,13 +7,13 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/compat'))
 import pipeline as PIPE
 import agentic_optimize as AO
 
 
 def main():
-    folder = ROOT / 'results/ik_agent_20261022'
+    folder = ROOT / 'archive/legacy-root/results/ik_agent_20261022'
     arm = json.loads((folder / 'with_gt.json').read_text())
     control = json.loads((folder / 'without_gt.json').read_text())
     assert arm['status'] == 'complete' and arm['n_eval'] == arm['budget']
@@ -46,10 +46,10 @@ def main():
     AO.save_cache(cache)
     verified = dict(best_params=params, best_metrics=met, metadata=met, best_score=report['score'],
                     validation_status='PASS' if met['pass_eff'] else 'FAIL',
-                    source='results/ik_agent_20261022/with_gt_accurate.json', ik_seeds=16,
+                    source='archive/legacy-root/results/ik_agent_20261022/with_gt_accurate.json', ik_seeds=16,
                     search_budget=arm['budget'], search_n_eval=arm['n_eval'])
     for name in ('agentic_optimize_best.json', 'agentic_agent_best.json'):
-        path = ROOT / 'results' / name
+        path = ROOT / 'archive/legacy-root/results' / name
         backup = folder / ('before_' + name)
         if path.exists() and not backup.exists():
             shutil.copyfile(path, backup)
