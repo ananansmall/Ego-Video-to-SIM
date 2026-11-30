@@ -1,0 +1,13 @@
+diff --git a/configs/default.toml b/configs/default.toml
+index 4ae9b16..4e1ca62 100644
+--- a/configs/default.toml
++++ b/configs/default.toml
+@@ -33,7 +33,7 @@ keypoint_peak_threshold = 0.5
+ [marker_runtime]
+ image_height = 512
+ image_width = 512
+-vggt_checkpoint_path = ""
++vggt_checkpoint_path = "../../weights/vggt_omega_1b_512.pt"
+ depth_confidence_max_value = 64.0
+ metric_scale_min_value = 0.01
+ metric_scale_max_value = 100.0

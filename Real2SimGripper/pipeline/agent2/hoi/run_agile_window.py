@@ -16,6 +16,7 @@ sys.path.insert(0, str(PROJECT))
 import argparse
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--config', type=Path, help='preserved optimization preset')
 parser.add_argument('--data-dir', required=True, type=lambda value: str((CALLER / value).resolve()))
 parser.add_argument('--result-dir', required=True, type=lambda value: str((CALLER / value).resolve()))
 parser.add_argument('--mano-path', default=os.environ.get('HO3D_MANO_ROOT', str(PROJECT / 'data/MANO')))
@@ -36,7 +37,8 @@ parser.add_argument('--object-scale-soft-anchor', type=float, default=None, meta
 parser.add_argument('--dry-run', action='store_true')
 args = parser.parse_args()
 
-values = json.loads((PROJECT / 'configs/ho3d.json').read_text())
+preset = CALLER / args.config if args.config else PROJECT / 'configs/ho3d.json'
+values = json.loads(preset.read_text())
 overrides = dict(
     data_dir=args.data_dir,
     mano_model_path=str((CALLER / args.mano_path).resolve()),

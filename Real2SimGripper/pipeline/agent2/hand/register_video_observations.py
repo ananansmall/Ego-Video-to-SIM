@@ -1,12 +1,15 @@
 """Register same-video hand observations to the gravity-aligned RAS world."""
 
 import argparse
-import hashlib
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from source_video import verify_source_video
 
 
 def camera_center(w2c):
@@ -59,8 +62,7 @@ def main():
     import torch
 
     ef = torch.load(args.ef3r, map_location='cpu', weights_only=True)
-    if Path(ef['video_path']).resolve() != args.video.resolve():
-        raise ValueError('EgoFound3R source path differs from the requested original video')
+    video_sha256 = verify_source_video(args.video, ef)
     ef_frames = np.asarray(ef['source_frame_indices'], dtype=int)
     ef_extrinsics = np.asarray(ef['camera_pose_metric_full'], dtype=float)
     ef_valid = np.asarray(ef['camera_pose_metric_valid_full'], dtype=bool)
@@ -103,11 +105,6 @@ def main():
     camera_valid = ef_valid & np.isfinite(ef_extrinsics).all(axis=(1, 2))
     # The virtual world uses RAS orientation and origin, with metres as its unit.
     cameras = world_camera_poses(ef_extrinsics, camera_valid, rot, shift / scale)
-    digest = hashlib.sha256()
-    with args.video.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    video_sha256 = digest.hexdigest()
     contact = ef['joint_contact_logits'].float().numpy()
     ef_hand_valid = np.asarray(ef['hand_metric_valid_full'], dtype=bool)
     contact_valid = ef_hand_valid & np.isfinite(contact).all(axis=-1)

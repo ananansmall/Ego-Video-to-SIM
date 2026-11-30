@@ -1,0 +1,19 @@
+diff --git a/sam3d_objects/pipeline/inference_pipeline.py b/sam3d_objects/pipeline/inference_pipeline.py
+index d34d5c2..b502e4d 100644
+--- a/sam3d_objects/pipeline/inference_pipeline.py
++++ b/sam3d_objects/pipeline/inference_pipeline.py
+@@ -16,9 +16,11 @@ def set_attention_backend():
+ 
+     logger.info(f"GPU name is {gpu_name}")
+     if "A100" in gpu_name or "H100" in gpu_name or "H200" in gpu_name:
+-        # logger.info("Use flash_attn")
+-        os.environ["ATTN_BACKEND"] = "flash_attn"
+-        os.environ["SPARSE_ATTN_BACKEND"] = "flash_attn"
++        from importlib.util import find_spec
++
++        backend = "flash_attn" if find_spec("flash_attn") else "sdpa"
++        os.environ.setdefault("ATTN_BACKEND", backend)
++        os.environ.setdefault("SPARSE_ATTN_BACKEND", backend)
+ 
+ set_attention_backend()
+ 

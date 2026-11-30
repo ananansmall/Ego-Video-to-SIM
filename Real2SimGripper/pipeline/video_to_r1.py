@@ -347,7 +347,8 @@ class Pipeline:
             if self.video is None or not ef3r.is_file() or not all(path.is_file() for path in files):
                 return None
             inputs = {"video": file_identity(self.video), "ef3r": file_identity(ef3r),
-                      "adapter": file_identity(adapter)}
+                      "adapter": file_identity(adapter),
+                      "source_video_check": file_identity(HAND / "source_video.py")}
             inputs.update({str(path.relative_to(self.vidihand_root)): file_identity(path) for path in files})
             return plan(stage, inputs, {"fit_mano": False}, adapter,
                         [self.out / stage / name for name in (
@@ -370,9 +371,16 @@ class Pipeline:
             required = ("RAS_ROOT", "RAS_VLM", "RAS_CHECKPOINT")
             if any(not os.environ.get(name) for name in required):
                 return None
-            return plan(stage,
-                        {"video": file_identity(self.video),
-                         "vlm": file_identity(os.environ["RAS_VLM"])},
+            inputs = {"video": file_identity(self.video),
+                      "checkpoint": file_identity(os.environ["RAS_CHECKPOINT"]),
+                      "vlm": (tree_identity(os.environ["RAS_VLM"]) if Path(os.environ["RAS_VLM"]).is_dir()
+                              else file_identity(os.environ["RAS_VLM"]))}
+            raw_map = self.out / "ras_map" / "ras_raw.npz"
+            if raw_map.is_file():
+                inputs["raw_map"] = file_identity(raw_map)
+            if os.environ.get("RAS_CATEGORIES"):
+                inputs["categories"] = file_identity(os.environ["RAS_CATEGORIES"])
+            return plan(stage, inputs,
                         {"vggt_model": "vggt_omega",
                          "max_frames": int(os.environ.get("RAS_MAX_FRAMES", "50"))},
                         Path(os.environ["RAS_ROOT"]) / "mainv3.py",
@@ -389,7 +397,8 @@ class Pipeline:
             adapter = HAND / "register_video_observations.py"
             inputs = {"video": file_identity(self.video), "ef3r": file_identity(ef3r_out),
                       "ras_map": file_identity(ras_map), "ras_alignment": file_identity(alignment),
-                      "adapter": file_identity(adapter)}
+                      "adapter": file_identity(adapter),
+                      "source_video_check": file_identity(HAND / "source_video.py")}
             if self.args.hand_source == "vidihand2":
                 observations = self.out / "vidihand2" / "hand_observations.npz"
                 if not observations.is_file():
@@ -603,19 +612,40 @@ class Pipeline:
                     "--out", str(self.out / stage)], str(self.vidihand_root), env, False
         if stage == "ras_map":
             ras_root = os.environ["RAS_ROOT"]
-            env.update(CUDA_VISIBLE_DEVICES=env.get("RAS_GPU", "0"),
+            env.update(CUDA_VISIBLE_DEVICES=env.get("RAS_GPU", env.get("CUDA_VISIBLE_DEVICES", "0")),
                        PYTHONPATH=ras_root + (":" + env["RAS_PYTHONPATH"] if env.get("RAS_PYTHONPATH") else ""))
             return [os.environ["RAS_PY"], os.environ["RAS_MAP_SCRIPT"], "--video", str(self.video),
                     "--checkpoint", os.environ["RAS_CHECKPOINT"], "--output", str(self.out / "ras_map"),
                     "--max-frames", env.get("RAS_MAX_FRAMES", "50")], ras_root, env, False
         if stage == "ras_mainv3":
             ras_root = os.environ["RAS_ROOT"]
-            env.update(CUDA_VISIBLE_DEVICES=env.get("RAS_GPU", "0"),
+            prefix = subprocess.check_output(
+                [os.environ["RAS_PY"], "-c", "import sys; print(sys.prefix)"], text=True).strip()
+            env["CONDA_PREFIX"] = prefix
+            env["PATH"] = str(Path(prefix) / "bin") + os.pathsep + env.get("PATH", "")
+            if (Path(prefix) / "bin" / "nvcc").is_file():
+                env.setdefault("CUDA_HOME", prefix)
+            if env.get("CUDA_HOME"):
+                cuda_home = Path(env["CUDA_HOME"])
+                target = cuda_home / "targets" / "x86_64-linux"
+                for key, paths in (
+                    ("CPATH", [cuda_home / "include", target / "include"]),
+                    ("LIBRARY_PATH", [cuda_home / "lib", target / "lib"]),
+                ):
+                    entries = [str(path) for path in paths if path.is_dir()]
+                    if env.get(key):
+                        entries.append(env[key])
+                    if entries:
+                        env[key] = os.pathsep.join(entries)
+            env.update(CUDA_VISIBLE_DEVICES=env.get("RAS_GPU", env.get("CUDA_VISIBLE_DEVICES", "0")),
                        PYTHONPATH=ras_root + (":" + env["RAS_PYTHONPATH"] if env.get("RAS_PYTHONPATH") else ""))
-            return [os.environ["RAS_PY"], "mainv3.py", "--input_video", str(self.video),
+            argv = [os.environ["RAS_PY"], "mainv3.py", "--input_video", str(self.video),
                     "--output_path", str(self.out / "ras"), "--vggt_model", "vggt_omega",
-                    "--max-frames", env.get("RAS_MAX_FRAMES", "50"),
-                    "--vlm_checkpoint", os.environ["RAS_VLM"]], ras_root, env, False
+                    "--max_frames", env.get("RAS_MAX_FRAMES", "50"),
+                    "--vlm_checkpoint", os.environ["RAS_VLM"]]
+            if env.get("RAS_CATEGORIES"):
+                argv += ["--category_path", str(Path(env["RAS_CATEGORIES"]).resolve())]
+            return argv, ras_root, env, False
         if stage == "register":
             argv = [self.r1_py, str(HAND / "register_video_observations.py"),
                     "--video", str(self.video), "--ef3r", str(self.out / "ef3r" / "inference_output.pt"),
@@ -786,7 +816,7 @@ class Pipeline:
                 if (matched or any(path.exists() for path in plan["key_outputs"])) and not (matched and complete):
                     self.status[stage] = {"state": "failed", "reason": "stale or incomplete handoff run; use a fresh output directory"}
                     break
-            strict_resume = (stage in ("vidihand2", "register")
+            strict_resume = (stage in ("ras_map", "ras_mainv3", "vidihand2", "register")
                              or stage == "compose" and self.source_cameras is not None)
             if matched and strict_resume:
                 recorded = self._load_json(self._identity_file(stage), {}).get("outputs", {})

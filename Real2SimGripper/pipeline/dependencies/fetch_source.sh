@@ -10,10 +10,14 @@ read -r key url revision entry < <(awk -v name="$name" '$1 == name { print; exit
 source_dir="${R1_EXTERNAL_DIR:-$PWD/../../external}"
 mkdir -p "$source_dir"
 destination="$source_dir/$key"
+patch="$PWD/${key,,}-local.patch"
 if [[ -e "$destination" ]]; then
     if [[ $(git -C "$destination" rev-parse HEAD) != "$revision" || ! -f "$destination/$entry" ]]; then
         echo "Existing source differs from the pinned checkout: $destination" >&2
         exit 1
+    fi
+    if [[ -f "$patch" ]] && ! git -C "$destination" apply --reverse --check "$patch" 2>/dev/null; then
+        git -C "$destination" apply "$patch"
     fi
 else
     checkout=$(mktemp -d "$source_dir/.$key.XXXXXXXX")
@@ -24,6 +28,9 @@ else
     git -C "$checkout" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
     test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
     test -f "$checkout/$entry"
+    if [[ -f "$patch" ]]; then
+        git -C "$checkout" apply "$patch"
+    fi
     mv -T --no-clobber "$checkout" "$destination"
     test "$(git -C "$destination" rev-parse HEAD)" = "$revision"
 fi

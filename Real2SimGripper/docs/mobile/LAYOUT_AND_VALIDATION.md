@@ -1,6 +1,17 @@
 # Real2SimGripper 目录布局与五样本验收
 
-2026-11-29 在 dgx56 读取实际目录和回放产物。公共实现已迁入 Agent 1–3 和 VLM 目录，目录占用为迁移前快照，仓外冻结输入和历史产物的进一步归档另行处理。
+正式工程是 dgx56 的 /cto_studio/linzhengan/3d_ws/Real2SimGripper。运行和复现在此目录进行。历史目录占用保留用于解释产物来源。
+
+## 仓库与 Agent 1 的实际调用关系
+
+| 目录 | 作用 |
+| --- | --- |
+| dgx56 的 Real2SimGripper（与总仓并列） | 当前开发和实跑工作目录。pipeline/agent1、agent2、agent3 分别管理场景、双手／HOI、重定向与物理。 |
+| dgx56 的 Ego-Video-to-SIM | 集成总仓。本机 main 的 Real2SimGripper 与 ReplicateAnyScene 都是子模块指针；两处各自锁定版本，互不自动同步。 |
+| Ego-Video-to-SIM 发布分支的 Real2SimGripper/ | 普通 Git 目录，收录可直接下载的项目实际源码、公共配置、测试代码和文档。权重、数据、实跑视频和中间产物在服务器按需准备。 |
+| 原仓的 external/ReplicateAnyScene | **Agent 1 实际执行的 RAS checkout**，上游为 Ego-centric-Video-to-Simulation，基准提交 88405f9，含本地适配。不是总仓子模块路径。 |
+
+调用顺序是原片 → pipeline/agent1/export_ras_map.py → external/ReplicateAnyScene/mainv3.py → final_scene.glb 和 coordinate_alignment.json。Agent 1 的列名及 GPU 运行入口由 [portable_env.sh](../../pipeline/portable_env.sh) 与 [video_to_r1.py](../../pipeline/video_to_r1.py) 定义。单独重建交互物体用 [reconstruct_sam3d_track.py](../../pipeline/agent1/reconstruct_sam3d_track.py)。旧 bp14 实验入口另有对总仓 libs 的引用。 [第三方源码版本锁](../../pipeline/dependencies/sources.tsv)
 
 ## 1. 现有目录占用
 
@@ -15,57 +26,90 @@
 
 [交接核查、实际依赖和归档候选](../../../Real2SimGripper_artifacts/handover.Qm6IMoSv/REPORT.md)
 
-## 2. 整理后的目录结构
+## 2. 原仓运行目录
 
 ```text
-/cto_studio/linzhengan/3d_ws/
-├── Real2SimGripper/                       代码仓
-│   ├── pipeline/
-│   │   ├── video_to_r1.py                 单条视频及阶段编排
-│   │   ├── run_mobile_suite.sh            冻结输入批量启动
-│   │   ├── validate_mobile_suite.py       批量输入校验和运行回执
-│   │   ├── agent1/                       场景、源相机、重力与尺度
-│   │   ├── agent2/
-│   │   │   ├── hand/                      ViDiHand2 双手 3D、注册与接触候选
-│   │   │   └── hoi/                       AGILE／4D-HOF 短窗手物姿态
-│   │   ├── agent3/                       Stage 0–2 执行与验收
-│   │   │   ├── stage0/                    双手重定向、冻结、运动学预检
-│   │   │   ├── stage1/                    按手侧优化接触窗，生成执行 pair
-│   │   │   └── stage2/                    全身 IK、PhysX、审计和渲染
-│   │   ├── tabletop/                      桌面成功基线入口
-│   │   ├── vlm/                           视觉诊断、候选建议与模型调用
-│   │   └── dependencies/                  第三方版本锁、安装与补丁
-│   ├── configs/
-│   │   ├── mobile_suite.json              五条输入路径、哈希和通用运行参数
-│   │   ├── mobile_physics_gates.json       物理门控
-│   │   └── mobile_stage1_corridor.json     接触窗与接缝配置
-│   ├── test/                              校验、冒烟和小型测试输入
-│   ├── examples/                          使用示例与复现命令
-│   ├── external/                          服务器上的第三方检出，按版本锁准备
-│   └── docs/
-│       ├── mobile/                        主管线、目录与五样本验收
-│       ├── agents/
-│       │   ├── agent1/                    scene 的输入、交付与验收
-│       │   ├── agent2/                    hand 的输入、交付与验收
-│       │   └── agent3/                    stage012 的快测与正式验收
-│       ├── data/                          数据格式、坐标和参数
-│       ├── success/                       456 与 7 号的成功范围和证据
-│       └── archive/                       历史问题、失败经验及归档链接
-└── Real2SimGripper_artifacts/             dgx56 仓外产物
-    ├── frozen/                            计划固定五样本输入与历史成功包
-    ├── five.<run-id>/                     已实现独立运行目录
-    │   ├── <case>/
-    │   │   ├── preflight/                 运动学视频和逐帧误差
-    │   │   └── execution/
-    │   │       ├── physics/               物理 trace、verdict 和三种必交视角
-    │   │       └── report/                打点与逐帧对照
-    │   ├── vlm/                           启用时记录候选、证据与物理复核
-    │   ├── suite.json / results.json
-    │   └── REPORT.md                      五条验收汇总
-    └── archive/                           计划存放核对后的历史产物
+Real2SimGripper/
+├── pipeline/
+│   ├── video_to_r1.py            原片和各阶段的公共入口
+│   ├── run_mobile_suite.sh       五条冻结输入的批跑入口
+│   ├── agent1/                  场景、重力、尺度和源相机
+│   ├── agent2/
+│   │   ├── hand/                ViDiHand2 双手、EgoFound3R 接触、注册
+│   │   └── hoi/                 AGILE／4D-HOF 接触窗口
+│   ├── agent3/
+│   │   ├── stage0/              重定向冻结结果和无接触运动学
+│   │   ├── stage1/              以接触窗口生成执行 pair
+│   │   └── stage2/              全身 IK、PhysX、渲染、逐帧审计
+│   ├── tabletop/                桌面成功基线
+│   ├── vlm/                     可选视觉建议
+│   └── dependencies/            版本和运行环境
+├── configs/                     公共配置及哈希清单
+├── external/、weights/          上游源码、R1 资产和模型权重
+├── inputs/                      冻结五样本和场景／手物短测输入
+├── outputs/                     新运行的证据和可重测的缓存
+├── test/                        测试代码、stage2_ab 旧试验分支和历史复现
+├── archive/legacy-root/         从根目录归拢的历史数据、输出与备份
+├── examples/                    复现示例和以前的冻结证据
+└── docs/                        交接、数据格式、成功案例和历史记录
 ```
 
-这棵树是目标布局。仓外新运行已走通，`frozen/` 和历史归档仍是计划。公共入口及主要实现已归到 `pipeline/agent1/`、`agent2/`、`agent3/` 和 `vlm/`。旧 `pipeline/stage0/`、`stage1/`、`stage2/` 及原有 Python 路径继续由兼容入口调用。底层场景和桌面共用工具暂留在 `scripts/` 与 `envs/`。以后移动前先固定五条输入及其网格引用，再处理 456 和 7 号的成功证据，最后处理 ep3 可重生帧图。ep3 当前场景和真实接触窗缺件保留在交接报告里。
+五样本正式清单只读 inputs/frozen/。历史数据和旧输出实际存放于 archive/legacy-root/。根下 dataset、demo_output、output、results 是给仍使用旧路径的命令保留的相对链接。debug、runs、字面名 $OUT、$W 和旧日志备份也已归档。现用入口只读 inputs/，统一写 outputs/。 [成功案例](../success/README.md)的冻结输入、真值、成片和命令继续可读。
+
+### 原仓启动顺序
+
+```bash
+cd /cto_studio/linzhengan/3d_ws/Real2SimGripper
+source pipeline/portable_env.sh
+export CUDA_VISIBLE_DEVICES=3  # 示例。用空闲卡编号替换
+bash pipeline/run_mobile_suite.sh check
+bash pipeline/run_mobile_suite.sh both 1
+```
+
+到其他 Linux 机器时安装 [R1、Pink 和组件环境](../../pipeline/dependencies/README.md)，再用解释器变量选择目标机运行环境。原片路径、场景、冻结 pair 和权重都从原仓路径定位。新片的 Stage 1 仍要求同源已确认的物体和接触窗；冻结验收会复用已有 Stage 1 输入。
+
+每次正式验收保留输入清单与哈希、配置、最终 MP4、逐帧误差及物理 trace／verdict。场景保留 final_scene.glb 和重力标定，手部保留双手与接触数值输出。解码帧、掩膜序列、点云预览、重复媒体与模型中间日志只在对应短测工作目录使用。需要复现的中间结果挑选为冻结输入，诊断所需的失败证据在报告中标明。历史成功证据路径继续保留。
+
+### 分段短测
+
+每个模块使用同一份可核对的短输入。下面各命令在原仓根目录执行，先按依赖说明设置解释器。
+
+```bash
+source pipeline/portable_env.sh
+mkdir -p outputs
+RUN=$(mktemp -d "$PWD/outputs/module-check.XXXXXXXX")
+
+# Agent 1，456 同源类别和 8 帧地图，重建 GLB
+export RAS_MAX_FRAMES=8
+export RAS_CATEGORIES="$PWD/inputs/agent1/456_scene_categories.json"
+"$R1_PY" pipeline/video_to_r1.py --video inputs/frozen/456/456483158.mp4 --out "$RUN/scene" --stages ras_map ras_mainv3
+
+# Agent 2，同源双手观测与短窗分别复现
+"$R1_PY" pipeline/video_to_r1.py --video inputs/agent2/hot3d-002088/002088_rgb_rectified.mp4 --out "$RUN/hand" --stages ef3r vidihand2
+A="$PWD/inputs/agent2/hoi/agile-hot3d-pick"
+bash pipeline/agent2/hoi/run_hoi.sh agile --config "$A/config.json" --data-dir "$A" --result-dir "$RUN/agile" --start-frame 0
+H="$PWD/inputs/agent2/hoi/4dhof-chairbottle"
+bash pipeline/agent2/hoi/run_hoi.sh 4dhof --ho3d-root "$H/ho3d" --init-root "$H/init" --sequences chairbottle_ace --output-dir "$RUN/4dhof"
+```
+
+4D-HOF 使用上游 Python/CUDA 安装方式。dgx56 的 GLIBC 与现成 wheel 不兼容时，可在目标 HOF 环境用随仓外部组件目录下的 vendor/torch_scatter-2.1.2.tar.gz 编译，并用 XFORMERS_DISABLED=1 走原生注意力。主回归入口依赖各样本冻结的 Stage 0 和执行 pair。公共原片入口支持用 --handoff-stage0、--retarget-package、--contact-windows 合并真实短窗后，将新 pair 交给执行器。
+
+456 同片注册使用上面刚输出的 scene 目录。Stage 1 实窗复验使用已有的注册证据和冻结 HOT3D 原片。
+
+```bash
+# 复现当前 456 实片注册拒绝
+"$R1_PY" pipeline/video_to_r1.py --video inputs/frozen/456/456483158.mp4 \
+  --out "$RUN/scene" --stages ef3r vidihand2 register
+
+# 重建 HOT3D 实窗 pair，由当前主管线读取两段带哈希的既有观测
+D="$PWD/test/runs/stage0/pose-continuity.k86do1E4/hot3d-agile"
+H="$PWD/examples/r1_multicontact/runs/five-case-review"
+"$R1_PY" pipeline/video_to_r1.py \
+  --video inputs/frozen/hot3d/hot3d_002078_214camera.mp4 --out "$RUN/stage1-hot3d" \
+  --handoff-stage0 inputs/frozen/hot3d/stage0_trace.npz \
+  --retarget-package "$H/round2/regression-hot3d/pair-002078-v6" \
+  --contact-windows "$D/agile_windows.json" --stages merge_pair
+```
 
 ### pipeline 外各目录的实际职责
 
@@ -76,7 +120,7 @@
 | `test/` | 回归、验证、对照和临时实验。可复用的正式指标计算与 verdict 属于 Agent 3 Stage 2；`test/runs/` 是历史产物。 |
 | `configs/`、`docs/` | 参数、输入清单和文档。仍被主入口读取的默认配置应能从文档追到。 |
 | `external/`、`envs/` | 前者是 GitHub 第三方检出。后者是现有 RoboTwin 任务和场景辅助 Python，按使用方查引用。 |
-| `dataset/`、`results/`、`demo_output/`、`output/`、`runs/` | 旧数据和派生产物。新运行使用仓外独立目录。旧文件先追当前引用，再决定归档。 |
+| `dataset/`、`results/`、`demo_output/`、`output/`、`runs/` | 实际文件已归到 archive/legacy-root/，旧命令可用兼容链接。公共批跑的新产物写到 outputs/ 下独立目录。 |
 
 ### 三个 Agent 的交接面
 
@@ -114,7 +158,37 @@ VLM 服务、选候选、站位建议和工具接口已进入 `pipeline/vlm/`。
 
 统一跟踪在 [外部依赖交接](../../pipeline/dependencies/README.md) 和 [GitHub 提交锁](../../pipeline/dependencies/sources.tsv)。每个组件登记用途、上游仓库、固定提交、本地入口与权重来源。**ViDiHand2 是 Agent 2 的双手 3D 首选来源**，已固定源码与 V2 权重的获取方式，并链接同片推理、回投证据和复现命令。历史可复现的 ViDiHand2 诊断和公共生产链的适配进度分别登记。
 
-## 3. 测几轮
+## 原仓 2026-11-30 验收
+
+五条冻结资产的哈希校验和三项 CPU 冒烟已通过。HOT3D Stage 1 用历史已注册的真实抓取与落座窗重生成 pair，结果哈希前缀 eac9cb2b。118/150 帧在窗口和已登记过渡之外，各命令逐帧一致。抓取和落座交界区域最大的相邻指垫步长为 19.565 mm 和 27.438 mm。PhysX 用这个新 pair 实跑 150 帧，由文件、Stage 1 清单、trace 和 verdict 核对哈希完全一致。该次物理未确认离台，也未独立放稳。 [新 pair 物理判定](../../outputs/stage1-hot3d.Josjl7BU/physics/verdict.json) · [Stage 1 清单](../../outputs/stage1-hot3d.Josjl7BU/pair/agile_pair_manifest.json) · [逐帧差分](../../outputs/stage1-hot3d.Josjl7BU/pair/handoff_frames.csv)
+
+### 场景、手部与 HOI 短测
+
+Agent 1 从 456 原片重新生成了 8 帧 VGGT-Omega 地图，源帧为 0／42／85／128／170／213／256／299，外参均有限。RAS 以同源类别证据重建，重力对齐为 stage1_strict。读回 GLB 有地板、桌、两把椅子和耳机盒，共 4 个纹理，文件 SHA-256 前缀 ec1ff90dd68e。自动发现类别不在此项验收范围内。 [GLB](../../outputs/five.oCmEMws5/agent1-456/ras/final_scene.glb) · [重力对齐](../../outputs/five.oCmEMws5/agent1-456/ras/coordinate_alignment.json)
+
+Agent 2 用同一条 456 原片跑完 EgoFound3R 和 ViDiHand2。ViDiHand2 右手有效 300/300，左手 0/300；右侧接触候选 106。真实跨链注册按现有门限拒绝，留出帧 P95 为 172.60 mm／12.09°，门限为 50 mm／8°。合成已知变换用同一实现通过 150 帧，P95 约 0 mm／0°。定位到真实输入的两路相机注册环节，456 新结果未进入 Stage 0/1。 [手部统计](../../outputs/five.oCmEMws5/agent1-456/vidihand2/inference_summary.json) · [456 拒绝证据](../../outputs/five.oCmEMws5/agent1-456/registration/registration.json) · [合成正例](../../outputs/five.oCmEMws5/registration-control/registration.json)
+
+HOT3D 002088 的 48 帧对照用原仓原片入口重算。两手各 48 帧有效，EgoFound3R 接触候选左 32 帧、右 31 帧。AGILE 原生后端处理 HOT3D 的 6 帧接触输入，退出 0，输出相机系优化关节和物体位姿。该输出尚需世界注册和物理验证，日志中的接触梯度异常也保留在验收记录。 [HOT3D 双手统计](../../outputs/five.oCmEMws5/agent2-hot3d-48f/vidihand2/inference_summary.json) · [AGILE 导出元数据](../../outputs/five.oCmEMws5/agile-hot3d-pick/aligned/export_metadata.json)
+
+4D-HOF 在 Chairbottle 的 20 帧输入上通过两轮原生优化，产出两份结果，耗时约 11.72 秒和 4.77 秒。预编译 torch-scatter wheel 在 dgx56 缺 GLIBC_2.32，换用本机编译的 torch-scatter 2.1.2 后通过。临时 Python 依赖隔离在 /tmp，未修改现有解释器。 [最终结果](../../outputs/five.oCmEMws5/4dhof-chairbottle/chunk_128/re_1/chairbottle_ace.pkl)
+
+### 五条物理回放与成片
+
+原仓用单张 A100 和一个 worker 跑完五条的 Stage 0 运动学、Stage 2 仿真、逐帧审计和视频。表中双指、搬运、碰撞、实际开爪均为运行回读。真实抓放以实际开爪和独立放稳为准，本轮 0/5 通过。冻结套件复用了清单内的 pair，单独重生成的新 HOT3D pair 见上面的 Stage 1 记录。
+
+| 样本 | 帧数 | 双指接触帧 | 确认搬运行 | 碰支撑帧 | 实际开爪驱动帧／放稳次数 | 视频 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 456 耳机盒 | 300 | 229 | 109 | 15 | 0 / 0 | [原片对照](../../outputs/five.oCmEMws5/456/execution/physics/source_and_sim.mp4) · [四视图](../../outputs/five.oCmEMws5/456/execution/physics/four_views.mp4) · [头部](../../outputs/five.oCmEMws5/456/execution/physics/robot_head.mp4) · [右腕](../../outputs/five.oCmEMws5/456/execution/physics/robot_wrist.mp4) |
+| Chairbottle | 592 | 562 | 88 | 0 | 0 / 0 | [原片对照](../../outputs/five.oCmEMws5/chairbottle/execution/physics/source_and_sim.mp4) · [四视图](../../outputs/five.oCmEMws5/chairbottle/execution/physics/four_views.mp4) · [头部](../../outputs/five.oCmEMws5/chairbottle/execution/physics/robot_head.mp4) · [右腕](../../outputs/five.oCmEMws5/chairbottle/execution/physics/robot_wrist.mp4) |
+| EgoExplore ep4 | 310 | 295 | 268 | 0 | 0 / 0 | [原片对照](../../outputs/five.oCmEMws5/ep4/execution/physics/source_and_sim.mp4) · [四视图](../../outputs/five.oCmEMws5/ep4/execution/physics/four_views.mp4) · [头部](../../outputs/five.oCmEMws5/ep4/execution/physics/robot_head.mp4) · [右腕](../../outputs/five.oCmEMws5/ep4/execution/physics/robot_wrist.mp4) |
+| HOT3D | 150 | 14 | 0 | 81 | 0 / 0 | [原片对照](../../outputs/five.oCmEMws5/hot3d/execution/physics/source_and_sim.mp4) · [四视图](../../outputs/five.oCmEMws5/hot3d/execution/physics/four_views.mp4) · [头部](../../outputs/five.oCmEMws5/hot3d/execution/physics/robot_head.mp4) · [右腕](../../outputs/five.oCmEMws5/hot3d/execution/physics/robot_wrist.mp4) |
+| HOI4D | 269 | 119 | 0 | 3 | 0 / 0 | [原片对照](../../outputs/five.oCmEMws5/hoi4d/execution/physics/source_and_sim.mp4) · [四视图](../../outputs/five.oCmEMws5/hoi4d/execution/physics/four_views.mp4) · [头部](../../outputs/five.oCmEMws5/hoi4d/execution/physics/robot_head.mp4) · [右腕](../../outputs/five.oCmEMws5/hoi4d/execution/physics/robot_wrist.mp4) |
+
+只有 Chairbottle 清单传入了注册的同源相机，另输出[源相机仿真第一视角](../../outputs/five.oCmEMws5/chairbottle/execution/physics/source_camera_sim.mp4)。表中的头部和腕部来自仿真机载摄像头。三个 CPU 检查覆盖入口失败回传和接触窗口交接。 [五条运行回执](../../outputs/five.oCmEMws5/results.json) · [CPU 检查日志](../../outputs/five.oCmEMws5/cpu-smokes.log) · [42 个视频的逐帧解码记录](../../outputs/five.oCmEMws5/video-decode-final.txt)
+
+本轮主批次整理后约 164 MiB，另有 HOT3D 新 pair 交接约 710 KiB。成片、最终场景、阶段交接数据、判定和少量失败诊断保留。删除的是本次运行的可重建导出与五份和右腕逐字节相同的旧别名视频。456 和 7 号历史成功证据仍可从原索引打开。
+
+## 3. 历史验收口径
 
 **当前交接实际运行了一轮完整五样本，加一组入口和 Stage 1 的轻量检查。** 完整回合包含 Stage 0.0 和 Stage 2 各五条，约 8 分钟。轻量检查验证入口失败能否回传、输入哈希和窗口合并逻辑，独立记账。上轮已经另有两套公共物理搬运路径 A/B，它们留作历史证据。
 
@@ -129,7 +203,7 @@ VLM 服务、选候选、站位建议和工具接口已进入 `pipeline/vlm/`。
 
 有物理 trace 即使任务失败也要渲染。合成失败时从同一 trace 补合成。若运行在生成 trace 前中止，交已有阶段的视频和退出日志，写清哪一帧与哪一层阻断。应用通过仍需核对真实接触、搬运和落座，进程退出 0 单独记录。Stage 1 另以真实窗口完成写回、窗外等值和物理加载新 pair 为准，本轮套件复用了既有 pair。
 
-## 4. 本轮成片与判定
+## 4. 历史成片与判定
 
 运行目录 `Real2SimGripper_artifacts/five.b80uelkZ`。五条 Stage 0.0 和 Stage 2 进程均退出 0，五条物理实际加载的 pair 与冻结清单一致。核对了全部 **40 个 MP4** 的逐帧解码，包含五条的运动学与物理四视图、机身 ZED、右腕，以及另外的四视图和腕部别名文件。按原片相机轨迹渲染的仿真第一视角交付为 **0/5**。**完整物理抓放为 0/5。** 五条搬运确认帧数均与同参数的旧参考组一致。
 
@@ -177,7 +251,7 @@ VLM 服务、选候选、站位建议和工具接口已进入 `pipeline/vlm/`。
 
 本节审计的旧五样本 Stage 0 和执行 pair 均缺左手字段，因此该回放只跟随右手。当前代码已加入左手的 Stage 0 重组、冻结、预检，以及按手侧的 Stage 1 合并入口。Stage 2 可读 `T_world_pad_left`、`left_pad_valid`、`grip_left` 并添加另一侧为求解任务。数据接通和 HOI 原生后端的左右手端到端验收仍要分开记录。单手交互只选择局部 HOI 要优化的手；另一手的有效三维观测要继续进入 Stage 0、全身求解和渲染。 [重组入口](../../scripts/stage0_trace.py#L116) · [Stage 0 预检](../../scripts/stage0_render.py#L450) · [双臂执行字段](../../examples/r1_multicontact/replay_multicontact.py#L459) · [接触窗手侧检查](../../examples/egoexplore/video_to_r1/merge_agile_contact_windows.py#L283)
 
-这轮复用了既有 pair，未重新把 EgoFound3R 接触候选写入。HOT3D、HOI4D 清单已有历史拾取／落座候选帧，当前读取的窗口条目没有明确的手侧。其余三条本轮包未提供窗口条目。视频没有按原片确认、候选、仿真实测分别标记接触和移动；交付规范已在合同中更新。
+该历史轮次复用了既有 pair，未重新把 EgoFound3R 接触候选写入。HOT3D、HOI4D 清单已有历史拾取／落座候选帧，当前读取的窗口条目没有明确的手侧。其余三条本轮包未提供窗口条目。视频没有按原片确认、候选、仿真实测分别标记接触和移动；交付规范已在合同中更新。
 
 冻结 Stage 0 的平滑实际行数为 456 **55/300**、Chairbottle **29/592**、ep4 **39/310**、HOT3D **17/150**、HOI4D **0/269**。HOI4D 的归档冻结报告中整段被近物保护遮住。456 仍有约 **103.7°** 的单帧指垫参考旋转（F127→128），ep4 最大位置步长 **52.4 mm**（F531→532），HOT3D 为 **66.5 mm**（F131→132）。这些是黑线输入自身的相邻步长。修复从身份、尺度、工具轴和原始／补帧段开始，随后重跑自由段平滑和同侧连续性。 [冻结及保护逻辑](../../scripts/stage0_freeze.py#L80)
 
@@ -190,3 +264,45 @@ VLM 服务、选候选、站位建议和工具接口已进入 `pipeline/vlm/`。
 1. 从 HOT3D 002078 的官方双手、相机、罐姿与官方网格起跑，用最小经核对的支撑先验 Stage 0。002088 另作 GT／两种拟合的诊断。相机、手侧、尺度和 2D 原片投影先过，再接双腕的三维映射。
 2. 用同一适配查 ep4 在绝对源帧上的拟合缺口、手侧和小烧瓶绑定。冻结官方双腕、手套和触觉做独立对照，标明相机内外参及手套到世界仍需核验。用 ViDiHand2 作为 3D 输入，EgoFound3R 独立供接触候选。更新左右手、接触窗和运动状态的交接后再进 R1。HOI4D 优先核对同一序列的官方手／物标注，当前单轨保留为拟合负例。
 3. 同一入口逐阶段重跑。先验冻结 GT 输入的执行误差，再换生产链的观测对照。报告首个失败帧和证据源，交同源相机、全局仿真、腕部和原片拟合四视图。 [统一四宫格和快测合同](contract.md#7-双手2d-输入和-agent-3-快测)
+
+## 7. 双手与 Stage 0 验收（2026-11-30 轮）
+
+本轮 = 阶段三收口：把已验证的共享公共改动（HOT3D round8 A/B：A=approach band clamp `transport.approach_band_margin_m` 默认 0.008；B=torso PD 刚度 `ik.torso_pd_stiffness` 默认 12000；+ step1b `close_idx` guard，见 `$OUT/patches/ep4/`，三份 sha `09685b25/9924204e/86b14664`）在五样本上做**纯对照回归**，并为 HOT3D/ep4 收口四宫格与独立机位视频。仓库基线 `pipeline/agent3/stage2/replay_multicontact.py` 保持 `09685b25…` 只读，A/B 只经子进程副本注入（`pipeline/_abstage3/stage2/`，未跟踪）。
+
+### 7.1 复现命令（dgx56，GPU 0）
+
+```bash
+cd /cto_studio/linzhengan/3d_ws/Real2SimGripper_artifacts/agent3-after-layout.yixDAwsY/stage3
+# control = 公共基线原样（只读）；regress = 基线 + A/B + guard
+bash driver/launch.sh control  <repo>/pipeline/agent3/stage2/replay_multicontact.py   configs/mobile_suite.json both
+bash driver/launch.sh regress  <repo>/test/stage2_ab/stage2/replay_multicontact.py configs/mobile_suite.json both
+# 只写校验：configs/mobile_suite.json --check-inputs 通过；runner sha 保持 09685b25…
+```
+
+- 每条内部走 `video_to_r1.py --runner <runner> --runner-args '--contact-policy --speed .5 --no-second-pass --carry-path source --settled-release --measured-lock-rejoin --pink-acquire-ik --no-head-ik --config configs/mobile_physics_gates.json'`（与 A 版同接口），Stage 0.0 preflight 走 `stage0_render.py --ik-preflight`。
+- 输出：`$OUT/stage3/{control,regress}/<case>/`（verdict/trace/four_views/robot_head/robot_wrist/source_and_sim + preflight）；四宫格 `$OUT/stage3/quadgrid/`；汇总 `$OUT/REPORT.md`。
+
+### 7.2 效果（控制变量：control vs regress 仅 runner 补丁不同）
+
+| 样本 | A/B 纯 effect（control→regress） |
+| --- | --- |
+| 456 | approach 碰撞 15→0；**release_events 0→1、release_drive@F265、measured_open@F265、settle_rest_verified 0→1**（首条达成承重后实际开爪+独立放稳验证） |
+| chairbottle | hold 561→562、clearance 124→130mm（+）；release_authorized 1→0、target_to_measured 308→1478mm（副作用，§10 如实记录） |
+| ep4 | **release_drive 0→1（@F838）、measured_open@F838、target_to_measured 26.5→14.3mm**（进 30mm 门） |
+| hot3d | **approach 34.6→16.0mm（A 生效）、grasp force spike 97→370N（B 生效）**、target_to_measured whole 1497→1138mm |
+| hoi4d | target_to_measured 44.8→**28.2mm**；A 消除 50mm 假离台瞬态 |
+
+A/B 跨样本真实生效、无门值/产物回归（lift 50 / hold 40 未动，A 版与 `$BASE` 未改）；两样本（456/ep4）把"承重后开爪"从仅授权推进到实际执行。
+
+### 7.3 限制（URDF 硬边界）
+
+- 完整物理抓放 **0/5**：hot3d/hoi4d `lift_confirmed=false`（pad 无法 50mm 离台，object 掉台）；456/chairbottle/ep4 搬运/释放段仍不完全（仅 456 达成 `released_rest_verified=1`，chairbottle/ep4 settle=0）。
+- 456/chairbottle/ep4/hot3d Stage 0.0 姿态 P95 超 12°（hoi4d 全过）；机头朝向（task_heading 30°–148°）无登记阈值，不作结论。
+- HOT3D/ep4 源相机注册 BLOCKED（ep4 heldout 517.9mm/47.9°）→ 四宫格右上标 BLOCKED + R1 头载 ZED 第一视角代替（`zed_link`），独立第一视角/腕部/全局视频已产出。
+
+### 7.4 证据与视频
+
+- 四宫格：`$OUT/stage3/quadgrid/hot3d_quadgrid.mp4`、`ep4_quadgrid.mp4`（1280×960，同源帧同步，事件徽标 contact/lift/transport/release，BLOCKED 标注，BL 全局黑/红指垫）。
+- 独立机位：`{hot3d,ep4}_firstperson_r1_zed.mp4`、`{hot3d,ep4}_wrist.mp4`、`{hot3d,ep4}_threesimviews.mp4`、对应 trace。
+- 数据：`$OUT/stage3/analysis.json`（A/control/regress 逐 case 键值）、`$OUT/stage3/{control,regress}/<case>/execution/physics/verdict.json`、`multicontact_trace.npz`、`preflight/stage0_0_frame_errors.csv`（control 与 regress byte-identical）。
+- 详细判定、逐帧表与副作用归因：`$OUT/REPORT.md`（2026-11-30 轮，§1-§11）。

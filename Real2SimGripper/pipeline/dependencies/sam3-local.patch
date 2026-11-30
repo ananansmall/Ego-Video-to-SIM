@@ -1,0 +1,7 @@
+diff --git a/sam3/assets b/sam3/assets
+new file mode 120000
+--- /dev/null
++++ b/sam3/assets
+@@ -0,0 +1 @@
++../assets
+\ No newline at end of file

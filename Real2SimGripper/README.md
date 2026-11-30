@@ -1,6 +1,6 @@
 # Real2SimGripper
 
-Galaxea R1 video-to-simulation pipeline. The source is packaged directly in this repository.
+Galaxea R1 video-to-simulation pipeline. This release branch contains actual project source in this directory. The dgx56 working tree, Agent 1 runtime RAS checkout and historical submodule are described in [目录与验收](docs/mobile/LAYOUT_AND_VALIDATION.md). Server-run media, weights and fixtures are prepared separately.
 
 | Directory | Responsibility |
 | --- | --- |

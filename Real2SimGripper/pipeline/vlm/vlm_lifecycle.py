@@ -22,9 +22,10 @@ import signal
 import subprocess
 import time
 import urllib.request
+from pathlib import Path
 
 VLM_SERVER_SCRIPT = os.environ.get(
-    "VLM_SERVER_SCRIPT", "/cto_studio/linzhengan/3d_ws/qwen_test/openai_server.py")
+    "VLM_SERVER_SCRIPT", str(Path(__file__).resolve().parents[2] / "external/LegacyVLM/openai_server.py"))
 VLM_PYTHON = os.environ.get(
     "VLM_PYTHON", os.path.expanduser("~/miniconda3/envs/opentouch/bin/python"))
 VLM_PORT = int(os.environ.get("VLM_PORT", "18000"))

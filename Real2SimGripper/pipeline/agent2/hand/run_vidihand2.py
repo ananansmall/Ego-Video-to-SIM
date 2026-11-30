@@ -1,12 +1,13 @@
 """Run ViDiHand2 with same-video intrinsics and join EgoFound3R contact evidence."""
 
 import argparse
-import hashlib
 import json
 import time
 from pathlib import Path
 
 import numpy as np
+
+from source_video import verify_source_video
 
 # ViDiHand publishes MANO order plus fingertips; EgoFound3R uses wrist and
 # contiguous thumb, index, middle, ring and little chains (OpenPose order).
@@ -25,8 +26,7 @@ def main():
     from vidihand_v2.inference import load_model
 
     ef = torch.load(args.ef3r, map_location="cpu", weights_only=True)
-    if Path(ef["video_path"]).resolve() != args.video.resolve():
-        raise ValueError("EgoFound3R output belongs to another video")
+    video_sha256 = verify_source_video(args.video, ef)
     frames = ef["source_frame_indices"].long().numpy()
     timestamps = ef["timestamps_sec"].double().numpy()
     rgb = load_video(args.video)
@@ -77,13 +77,9 @@ def main():
         raise ValueError("ViDiHand2 did not return valid joints on the original two-hand frame grid")
 
     args.out.mkdir(parents=True, exist_ok=True)
-    with args.video.open("rb") as stream:
-        digest = hashlib.sha256()
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
     np.savez_compressed(args.out / "prediction.npz", **prediction)
     np.savez_compressed(
-        args.out / "hand_observations.npz", video_sha256=digest.hexdigest(),
+        args.out / "hand_observations.npz", video_sha256=video_sha256,
         source_frames=frames, timestamps_s=timestamps, K=K,
         joints_camera_m=joints[:, :, MANO_TO_OPENPOSE], valid=valid,
         contact_logits=logits, contact_valid=contact_valid, contact_candidate=contact_candidate,
@@ -91,7 +87,7 @@ def main():
         hand_source="ViDiHand2", contact_source="EgoFound3R",
     )
     report = dict(
-        source_video=str(args.video.resolve()), source_video_sha256=digest.hexdigest(),
+        source_video=str(args.video.resolve()), source_video_sha256=video_sha256,
         frames=len(frames), valid_frames_by_side=valid.sum(axis=0).tolist(),
         contact_candidate_frames_by_side=contact_candidate.sum(axis=0).tolist(),
         intrinsic_source=intrinsic_source, fit_mano=False,

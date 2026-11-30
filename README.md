@@ -6,11 +6,19 @@
 
 ## Real2SimGripper 源码下载
 
-[下载最新版源码 ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-latest.zip) · [浏览源码](vendor/Real2SimGripper/) · [五样本报告](vendor/Real2SimGripper/examples/r1_multicontact/runs/five-case-review/REPORT.md)
+本页发布分支是 real2simgripper-agent-layout。项目源代码存放在普通 Git 目录 [Real2SimGripper/](Real2SimGripper/)。在另一台电脑上用以下命令可只检出该目录。
 
-当前公开版包含视频入口、连续物理回放、轨迹误差报告和五样本验收。ZIP 解压后直接得到 Real2SimGripper 目录。运行仿真所需的环境、模型和输入包见[使用说明](vendor/Real2SimGripper/README.md)，文件来源与替换见[快照清单](vendor/Real2SimGripper/SOURCE_EXPORT.json)。
+```bash
+git clone --filter=blob:none --depth 1 --single-branch --branch real2simgripper-agent-layout --no-checkout https://github.com/ananansmall/Ego-Video-to-SIM.git
+cd Ego-Video-to-SIM
+git sparse-checkout init --cone
+git sparse-checkout set Real2SimGripper
+git checkout real2simgripper-agent-layout
+```
 
-[历史版本 50ee6bf ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-50ee6bf.zip)
+[Agent 目录、实际 RAS 来源和复现说明](Real2SimGripper/docs/mobile/LAYOUT_AND_VALIDATION.md) · [安装和第三方版本](Real2SimGripper/pipeline/dependencies/README.md)
+
+发布目录包含代码、公共配置、测试脚本和文档。仿真所需的模型、输入和 Python/CUDA 环境按使用说明另行准备。验收中的场景、视频和逐帧数据链接对应 dgx56 路径。其他分支的旧 ZIP 和历史子模块继续对应其原提交。
 
 ## 快速开始
 

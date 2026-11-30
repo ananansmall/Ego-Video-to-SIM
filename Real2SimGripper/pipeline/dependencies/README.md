@@ -11,9 +11,9 @@ Real2SimGripper 发布包包含项目自己的 Stage 0／1／2、PhysX 回放、
 | [AGILE](https://github.com/aim-uofa/AGILE)、[4D-HOF](https://github.com/TAMU-Visual-AI/4D-HOF) | Agent 2 的短窗手物姿态后端，通过 [调用入口](../agent2/hoi/run_hoi.sh) 运行。Agent 3 Stage 1 将已注册结果转换成 R1 执行 pair。AGILE 保留上游研究许可，4D-HOF 由上游原仓库取得。 |
 | SAPIEN、SciPy、Pink | [物理环境](requirements-r1-physics.txt) 和 [Pink 单独环境](requirements-pink-worker.txt)。SAPIEN 和 SciPy 用于公共全身 IK 与物理执行。固定站位 Pink 目前来自已验证的实验。 |
 
-dgx56 的 `external/` 是实际 checkout，发布源码时由 [取源码命令](fetch_source.sh) 重建。权重、MANO、数据集、环境目录和旧实验视频按复现需求单独准备。已有 pair 的运行只需要 R1 资产和物理／渲染环境。可用 `bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim` 取基础资产。
+dgx56 原工程的 external/ 已有正在调用的上游源码，weights/ 和各上游预期目录含配套权重。加载 [原仓环境路径](../portable_env.sh) 后，已有 pair 只需 R1 资产及物理／渲染环境。仅检出 Git 源码时，按[版本锁](sources.tsv)与[取源码命令](fetch_source.sh)准备对应组件和权重。安装独立解释器后设置 R1_PY、PINK_PYTHON、RAS_PY、EF3R_PY、VIDIHAND2_PY、AGILE_PYTHON、HOF_PYTHON。迁移到新服务器时在目标机配置 Linux NVIDIA/Vulkan 和 CUDA/Python 运行环境。
 
-原始源码链接、版本和项目里的适配入口见 [版本锁](sources.tsv)。AGILE 上游许可随其检出保留。
+原始源码链接、版本和项目里的适配入口见 [版本锁](sources.tsv)。AGILE 上游许可随其检出保留。 取源码脚本在检出锁定版本后应用随仓的适配补丁。RAS 使用实测的 VGGT-Omega 路径，基础 VGGT 与 VGGT4D 路径不属于本轮验收。源码发布含补丁，运行需另行准备模型权重和 Python/CUDA 环境。目标机需要可用的 ffmpeg。
 
 
 ## ViDiHand2
@@ -50,22 +50,17 @@ CUDA_VISIBLE_DEVICES=0 "$R1_PY" pipeline/video_to_r1.py \
   --video "$VIDEO" --out "$RUN" --stages ef3r vidihand2
 ```
 
-dgx56 已有的 HOT3D 002088 官方标定片段可直接复用原 EgoFound3R 收据。下例运行 ViDiHand2 一次，再在同一输出目录验证缓存。其他机器需要从测试资产目录迁移同一视频及 EgoFound3R 收据。收据内含原片绝对路径。换机器时保留该路径或为新路径重算 EgoFound3R。
+dgx56 原仓的 HOT3D 002088 官方标定已校正。下面运行 ViDiHand2 两次检查冷、热缓存，EgoFound3R 收据按同源 MP4 的 SHA-256 校对。带哈希的收据可随同原片换路径使用。
 
 ```bash
-cd /cto_studio/linzhengan/3d_ws/Real2SimGripper
-export R1_PY=/home/linzhengan/miniconda3/envs/embodiedgen/bin/python
-export VIDIHAND2_ROOT=/cto_studio/linzhengan/mano_ws/ViDiHand
-export VIDIHAND2_PY=/cto_studio/linzhengan/home/miniconda3/envs/vidihand/bin/python
-export CUDA_VISIBLE_DEVICES=7  # 按 nvidia-smi 选择空闲卡
-REF="$PWD/examples/r1_multicontact/runs/five-case-review/round3/hot3d"
-RUN=$(mktemp -d "$(realpath ../Real2SimGripper_artifacts)/vidihand2-cache.XXXXXXXX")
+source pipeline/portable_env.sh
+REF="$PWD/inputs/agent2/hot3d-002088"
+mkdir -p "$PWD/outputs"
+RUN=$(mktemp -d "$PWD/outputs/vidihand2-cache.XXXXXXXX")
 mkdir -p "$RUN/ef3r"
-ln -s "$REF/ef3r/inference_output.pt" "$RUN/ef3r/inference_output.pt"
-set -o pipefail
+cp "$REF/ef3r/inference_output.pt" "$RUN/ef3r/"
 for pass in cold warm; do
-  "$R1_PY" pipeline/video_to_r1.py --video "$REF/002088_rgb_rectified.mp4" \
-    --out "$RUN" --stages vidihand2 | tee "$RUN/$pass.log" || break
+  "$R1_PY" pipeline/video_to_r1.py --video "$REF/002088_rgb_rectified.mp4" --out "$RUN" --stages vidihand2 || break
 done
 ```
 
