@@ -1,5 +1,15 @@
 # CHANGE_LOG
 
+
+## 2026-12-02 移动操作完整分支
+
+收录 Real2SimGripper 2240f2f 完整树、父仓实用改动和七个 RoboTwin 实验扩展文件。发布前逐项核对 RoboTwin 源码，并补入恢复包中的 ep4 原片，通过五样本输入检查。
+## [2026-11-20] 编号视频到 R1 全流程
+
+- 新增 combination/docs/VIDEO_TO_R1_PIPELINE.md，规定上下游输入、真值测试和房间重建验收。
+- README 链接新文档及服务器运行证据。
+
+
 ## [2026-06-30] 同步 dex-retargeting combination 最新代码
 
 **类型**: 新增 + 更新

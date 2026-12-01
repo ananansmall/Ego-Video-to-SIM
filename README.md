@@ -4,6 +4,8 @@
 
 ## 移动操作完整源码发布
 
+[全流程编号与验收](combination/docs/VIDEO_TO_R1_PIPELINE.md)
+
 [下载本分支 ZIP](https://github.com/ananansmall/Ego-Video-to-SIM/archive/refs/heads/release/real2sim-pipeline-20261202.zip) · [运行入口和示例](Real2SimGripper/README.md) · [数据与权重恢复](Real2SimGripper/docs/plan/RESTORE_README.md)
 
 本分支收录独立仓完整发布树 `2240f2f`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
