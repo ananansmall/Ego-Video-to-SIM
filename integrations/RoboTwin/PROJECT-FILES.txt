@@ -1,0 +1,7 @@
+env_cfg/task_config/demo_collect1.yml
+scripts/robotwin_grasp_block_demo.py
+scripts/robotwin_gripper_demo.py
+scripts/robotwin_r1_display.py
+scripts/robotwin_r1_duck_dataset.py
+scripts/robotwin_r1_duck_grasp.py
+scripts/robotwin_task_gif.py

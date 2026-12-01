@@ -8,6 +8,8 @@
 
 本分支收录独立仓完整发布树 `2240f2f`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
 
+[RoboTwin 实验扩展及恢复命令](integrations/RoboTwin/README.md)收录独立工作树新增的六个脚本和一份配置。
+
 父仓同步保留 combination 的双手跟踪、R1 渲染与左右手重定向配置，以及它们使用的 libs/GalaxeaManipSim。顶层 HaWoR 和 ReplicateAnyScene 是父仓历史流程的子模块。移动操作实际使用[仓内 RAS 源码](Real2SimGripper/third_party/ReplicateAnyScene/mainv3.py)。
 
 ```bash
