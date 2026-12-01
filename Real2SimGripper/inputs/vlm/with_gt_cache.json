@@ -1,0 +1,356 @@
+{
+  "95703b743cf1": {
+    "params": {
+      "base_xy": [
+        0.12,
+        -0.4
+      ],
+      "duck_rb_xy": [
+        0.0,
+        -0.18
+      ],
+      "d_hover": 0.13,
+      "grasp_orient": "data",
+      "grasp_tilt_max": 90.0,
+      "grasp_fin": "data",
+      "grasp_carry_blend": 0,
+      "grip_open_q": 0.05,
+      "grip_hold_q": 0.0302,
+      "close_f": 48,
+      "open_f": 92,
+      "ctrl_win": 5,
+      "ctrl_passes": 2,
+      "joint_win": 7,
+      "joint_passes": 1,
+      "max_qvel": 0.12,
+      "max_qacc": 0.04,
+      "max_qjerk": 0.015,
+      "time_scale": 3.0,
+      "plate_geom": "geometry_8",
+      "place_hover": 0.07,
+      "place_t": 0.6,
+      "ik_seeds": 4
+    },
+    "metrics": {
+      "pass": true,
+      "reasons": [],
+      "follow_max_mm": 81.7260429477625,
+      "lift_mm": 117.42609739303589,
+      "hold_slip_mm": 14.739048667252064,
+      "knock_mm": 6.014433223754168,
+      "plate_rb": [
+        0.18396111205220222,
+        0.2278796524554491,
+        0.7526384684076584
+      ],
+      "duck_final": [
+        0.1727646291255951,
+        0.15766261518001556,
+        0.7963932752609253
+      ],
+      "plate_offset_mm": 71.10410363449799,
+      "plate_half_extent_mm": 177.36172283784566,
+      "in_plate_box": true,
+      "in_plate_circle": true,
+      "on_plate": true,
+      "plate_margin_mm": 55.41757617145776,
+      "gt_dist": 0.3397932732288795,
+      "gt_off": [
+        -0.04471712081013574,
+        -0.2794494102738491
+      ],
+      "gt_y_cm": 8.52931908890605,
+      "gt_x_cm": 0.38265991373918945,
+      "reasons_eff": [],
+      "pass_eff": true
+    },
+    "score": 1348.5673197198757,
+    "tag": "agent",
+    "robot": "r1",
+    "collision": "coacd"
+  },
+  "52229414130a": {
+    "params": {
+      "base_xy": [
+        0.13999999999999999,
+        -0.37
+      ],
+      "duck_rb_xy": [
+        0.0,
+        -0.18
+      ],
+      "d_hover": 0.13,
+      "grasp_orient": "data",
+      "grasp_tilt_max": 90.0,
+      "grasp_fin": "data",
+      "grasp_carry_blend": 0,
+      "grip_open_q": 0.05,
+      "grip_hold_q": 0.0302,
+      "close_f": 48,
+      "open_f": 92,
+      "ctrl_win": 5,
+      "ctrl_passes": 2,
+      "joint_win": 7,
+      "joint_passes": 1,
+      "max_qvel": 0.12,
+      "max_qacc": 0.04,
+      "max_qjerk": 0.015,
+      "time_scale": 3.0,
+      "plate_geom": "geometry_8",
+      "place_hover": 0.07,
+      "place_t": 0.6,
+      "ik_seeds": 4
+    },
+    "metrics": {
+      "pass": true,
+      "reasons": [],
+      "follow_max_mm": 54.007315764548125,
+      "lift_mm": 117.39397048950195,
+      "hold_slip_mm": 14.120659790933132,
+      "knock_mm": 6.638647057116032,
+      "plate_rb": [
+        0.18396111205220222,
+        0.2278796524554491,
+        0.7526384684076584
+      ],
+      "duck_final": [
+        0.1844475269317627,
+        0.15936636924743652,
+        0.7967166900634766
+      ],
+      "plate_offset_mm": 68.51500985460338,
+      "plate_half_extent_mm": 177.36172283784566,
+      "in_plate_box": true,
+      "in_plate_circle": true,
+      "on_plate": true,
+      "plate_margin_mm": 57.12133023887872,
+      "gt_dist": 0.3383865203379985,
+      "gt_off": [
+        0.0019426701291585333,
+        -0.27266881844219926
+      ],
+      "gt_y_cm": 8.358943682163954,
+      "gt_x_cm": 1.5509496943559498,
+      "reasons_eff": [],
+      "pass_eff": true
+    },
+    "score": 1379.3705042052843,
+    "tag": "agent",
+    "robot": "r1",
+    "collision": "coacd"
+  },
+  "4c07fbd43733": {
+    "params": {
+      "base_xy": [
+        0.12,
+        -0.4
+      ],
+      "duck_rb_xy": [
+        0.0,
+        -0.18
+      ],
+      "d_hover": 0.13,
+      "grasp_orient": "data",
+      "grasp_tilt_max": 90.0,
+      "grasp_fin": "data",
+      "grasp_carry_blend": 0,
+      "grip_open_q": 0.05,
+      "grip_hold_q": 0.0302,
+      "close_f": 48,
+      "open_f": 92,
+      "ctrl_win": 5,
+      "ctrl_passes": 2,
+      "joint_win": 7,
+      "joint_passes": 1,
+      "max_qvel": 0.12,
+      "max_qacc": 0.04,
+      "max_qjerk": 0.015,
+      "time_scale": 3.0,
+      "plate_geom": "geometry_8",
+      "place_hover": 0.07,
+      "place_t": 0.5,
+      "ik_seeds": 4
+    },
+    "metrics": {
+      "pass": true,
+      "reasons": [],
+      "follow_max_mm": 84.28232496689259,
+      "lift_mm": 117.42609739303589,
+      "hold_slip_mm": 14.705013483762741,
+      "knock_mm": 6.014433223754168,
+      "plate_rb": [
+        0.18396111205220222,
+        0.2278796524554491,
+        0.7526384684076584
+      ],
+      "duck_final": [
+        0.17330501973628998,
+        0.13033795356750488,
+        0.8013623952865601
+      ],
+      "plate_offset_mm": 98.12204301476618,
+      "plate_half_extent_mm": 177.36172283784566,
+      "in_plate_box": true,
+      "in_plate_circle": true,
+      "on_plate": true,
+      "plate_margin_mm": 28.09291455894708,
+      "gt_dist": 0.44853518449348095,
+      "gt_off": [
+        -0.04255887947832595,
+        -0.388195960539081
+      ],
+      "gt_y_cm": 11.26178525015712,
+      "gt_x_cm": 0.4366989748086779,
+      "reasons_eff": [],
+      "pass_eff": true
+    },
+    "score": 1232.0336044922856,
+    "tag": "agent",
+    "robot": "r1",
+    "collision": "coacd"
+  },
+  "3ae43832c14e": {
+    "params": {
+      "base_xy": [
+        0.16,
+        -0.37
+      ],
+      "duck_rb_xy": [
+        0.0,
+        -0.18
+      ],
+      "d_hover": 0.13,
+      "grasp_orient": "data",
+      "grasp_tilt_max": 90.0,
+      "grasp_fin": "data",
+      "grasp_carry_blend": 0,
+      "grip_open_q": 0.05,
+      "grip_hold_q": 0.0302,
+      "close_f": 48,
+      "open_f": 92,
+      "ctrl_win": 5,
+      "ctrl_passes": 2,
+      "joint_win": 7,
+      "joint_passes": 1,
+      "max_qvel": 0.12,
+      "max_qacc": 0.04,
+      "max_qjerk": 0.015,
+      "time_scale": 3.0,
+      "plate_geom": "geometry_8",
+      "place_hover": 0.07,
+      "place_t": 0.6,
+      "ik_seeds": 4
+    },
+    "metrics": {
+      "pass": true,
+      "reasons": [],
+      "follow_max_mm": 44.56651942615479,
+      "lift_mm": 116.87958240509033,
+      "hold_slip_mm": 15.51737915724516,
+      "knock_mm": 11.967623606324196,
+      "plate_rb": [
+        0.18396111205220222,
+        0.2278796524554491,
+        0.7526384684076584
+      ],
+      "duck_final": [
+        0.17777135968208313,
+        0.13922414183616638,
+        0.798973560333252
+      ],
+      "plate_offset_mm": 88.87132607072512,
+      "plate_half_extent_mm": 177.36172283784566,
+      "in_plate_box": true,
+      "in_plate_circle": true,
+      "on_plate": true,
+      "plate_margin_mm": 36.97910282760858,
+      "gt_dist": 0.41433542083656477,
+      "gt_off": [
+        -0.024720968748291976,
+        -0.35283075335269565
+      ],
+      "gt_y_cm": 10.37316642329097,
+      "gt_x_cm": 0.8833329693879932,
+      "reasons_eff": [],
+      "pass_eff": true
+    },
+    "score": 1295.6411914639746,
+    "tag": "agent",
+    "robot": "r1",
+    "collision": "coacd"
+  },
+  "600d656cce9e": {
+    "params": {
+      "base_xy": [
+        0.12,
+        -0.4
+      ],
+      "duck_rb_xy": [
+        0.0,
+        -0.18
+      ],
+      "d_hover": 0.13,
+      "grasp_orient": "data",
+      "grasp_tilt_max": 90.0,
+      "grasp_fin": "data",
+      "grasp_carry_blend": 0,
+      "grip_open_q": 0.05,
+      "grip_hold_q": 0.0302,
+      "close_f": 48,
+      "open_f": 92,
+      "ctrl_win": 5,
+      "ctrl_passes": 2,
+      "joint_win": 7,
+      "joint_passes": 1,
+      "max_qvel": 0.12,
+      "max_qacc": 0.04,
+      "max_qjerk": 0.015,
+      "time_scale": 3.0,
+      "plate_geom": "geometry_8",
+      "place_hover": 0.07,
+      "place_t": 0.7,
+      "ik_seeds": 4
+    },
+    "metrics": {
+      "pass": false,
+      "reasons": [
+        "on_target"
+      ],
+      "follow_max_mm": 75.60931926898712,
+      "lift_mm": 117.42609739303589,
+      "hold_slip_mm": 14.707345515489578,
+      "knock_mm": 6.014433223754168,
+      "plate_rb": [
+        0.18396111205220222,
+        0.2278796524554491,
+        0.7526384684076584
+      ],
+      "duck_final": [
+        0.2037656009197235,
+        0.07095838338136673,
+        0.7862974405288696
+      ],
+      "plate_offset_mm": 158.16605978250942,
+      "plate_half_extent_mm": 177.36172283784566,
+      "in_plate_box": false,
+      "in_plate_circle": true,
+      "on_plate": false,
+      "plate_margin_mm": -31.286655627191074,
+      "gt_dist": 0.6985039940133304,
+      "gt_off": [
+        0.07909624183567623,
+        -0.6245144740323362
+      ],
+      "gt_y_cm": 17.199742268770933,
+      "gt_x_cm": 3.4827570931520313,
+      "reasons_eff": [
+        "on_target"
+      ],
+      "pass_eff": false
+    },
+    "score": -1025.748064361114,
+    "tag": "agent",
+    "robot": "r1",
+    "collision": "coacd"
+  }
+}

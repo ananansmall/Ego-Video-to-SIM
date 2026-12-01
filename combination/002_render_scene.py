@@ -54,7 +54,8 @@ from dex_retargeting.retargeting_config import RetargetingConfig
 from dex_retargeting.optimizer_utils import LPFilter
 from mano_layer import MANOLayer
 
-GALAXEA_SIM_PATH = Path("/home/an/robot_world_ws/src/GalaxeaManipSim")
+# GalaxeaManipSim: 使用本仓库内自带副本 (self-contained, 不依赖 /home/an 外部路径)
+GALAXEA_SIM_PATH = Path(__file__).resolve().parents[1] / "libs" / "GalaxeaManipSim"
 sys.path.insert(0, str(GALAXEA_SIM_PATH))
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -471,7 +472,7 @@ def render_robot_video(
 
     # ── [3/7] 加载机器人 + 初始化 retargeting/IK ──
     logger.info(f"\n[3/7] 初始化 R1 {prefix} 臂 ...")
-    robot_dir = PROJECT_ROOT / "dex-retargeting" / "assets" / "robots" / "hands"
+    robot_dir = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "configs" / "urdfs"
     RetargetingConfig.set_default_urdf_dir(str(robot_dir))
 
     urdf_path = FLOATING_LEFT_URDF if hand_idx == 0 else FLOATING_RIGHT_URDF
@@ -934,7 +935,7 @@ def render_gripper_video(
     mano_layer = MANOLayer(prefix, betas_mean)
 
     # retargeting ref_indices
-    robot_dir = PROJECT_ROOT / "dex-retargeting" / "assets" / "robots" / "hands"
+    robot_dir = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "configs" / "urdfs"
     RetargetingConfig.set_default_urdf_dir(str(robot_dir))
     hand_type = HandType.left if hand_idx == 0 else HandType.right
     config_path = get_default_config_path(RobotName.r1_full, RetargetingType.position, hand_type)
@@ -1203,7 +1204,7 @@ def render_gripper_only_video(
     logger.info(f"  finger_origin_x = {finger_origin_x*1000:.1f}mm (URDF 原始值, 不缩放)")
 
     # ── 初始化 Retargeting ──
-    robot_dir = PROJECT_ROOT / "dex-retargeting" / "assets" / "robots" / "hands"
+    robot_dir = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "configs" / "urdfs"
     RetargetingConfig.set_default_urdf_dir(str(robot_dir))
 
     if analytical:
@@ -1810,7 +1811,7 @@ def render_dual_gripper_video(
         if R_c2w_all is not None:
             logger.info(f"  使用 HaWoR 相机轨迹 ({len(R_c2w_all)} 帧)")
 
-    robot_dir = PROJECT_ROOT / "dex-retargeting" / "assets" / "robots" / "hands"
+    robot_dir = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "configs" / "urdfs"
     RetargetingConfig.set_default_urdf_dir(str(robot_dir))
 
     gripper_states = []
@@ -2430,7 +2431,7 @@ def render_dual_robot_video(
             logger.error(f"未找到 {prefix} 手 HAWOR 数据")
             return None
 
-        robot_dir = PROJECT_ROOT / "dex-retargeting" / "assets" / "robots" / "hands"
+        robot_dir = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "configs" / "urdfs"
         RetargetingConfig.set_default_urdf_dir(str(robot_dir))
 
         urdf_path = FLOATING_LEFT_URDF if h_idx == 0 else FLOATING_RIGHT_URDF

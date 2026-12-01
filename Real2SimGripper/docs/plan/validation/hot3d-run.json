@@ -1,0 +1,11 @@
+{
+  "case": "hot3d",
+  "stage0": "/tmp/real2simgripper-release-72c559.TtOxOD4n/inputs/frozen/hot3d/stage0_trace.npz",
+  "package": "/tmp/real2simgripper-release-72c559.TtOxOD4n/inputs/frozen/hot3d/package",
+  "preflight_package": "/tmp/real2simgripper-release-72c559.TtOxOD4n/inputs/frozen/hot3d/package",
+  "video": "/tmp/real2simgripper-release-72c559.TtOxOD4n/inputs/frozen/hot3d/hot3d_002078_214camera.mp4",
+  "source_cameras": null,
+  "registered_cameras": null,
+  "physics_pipeline_exit": 0,
+  "execution_status": "historical_regression_replay"
+}

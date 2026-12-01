@@ -1,0 +1,64 @@
+{
+  "source_first": 0,
+  "source_last": 142,
+  "frames": 143,
+  "physics_substeps": 1191,
+  "physical_time_s": 4.764,
+  "base_travel_m": 0.18509007132555833,
+  "ik_position_p95_mm": 0.26659032717850933,
+  "ik_orientation_p95_deg": 0.30143496154186206,
+  "executed_pad_position_p95_mm": 49.61488299133866,
+  "torso_limit_deg": [
+    12.0,
+    16.0,
+    18.0
+  ],
+  "max_torso_pitch_deg": [
+    9.523230306911229,
+    11.876523533784697,
+    14.12864842555876
+  ],
+  "base_within_50mm_of_release_position_before_release_frames": 27,
+  "bilateral_contact_frames": 58,
+  "first_bilateral_source_frame": 38,
+  "first_lift_with_bilateral_source_frame": 42,
+  "lift_with_bilateral_frames": 51,
+  "first_chair_contact_source_frame": 93,
+  "reference_release_source_frame": 93,
+  "f0_actual_bottom_above_table_mm": -0.009761734326318994,
+  "final_actual_bottom_above_chair_mm": -0.015106771301121036,
+  "continuous_chair_only_after_release_s": 1.532,
+  "chair_contact_before_release": true,
+  "final_15_frame_drift_mm": 11.275253948932674,
+  "bilateral_carry_while_moving_frames": 26,
+  "pair_translation_p95_mm": 52.69299173752422,
+  "chair_only_final_s": 0.5,
+  "ground_contact_frames": 0,
+  "robot_furniture_contact_frames": 0,
+  "final_place_xy_error_mm": 7.783495869942373,
+  "source_asset_gate_pass": true,
+  "training_data_pass": false,
+  "placement_support": "blue plate",
+  "measured_open_source_frame": 96,
+  "release_authorized_source_frame": 96,
+  "placement_load_before_release_ns": [
+    0.24545527063310146,
+    0.42637287486729747,
+    0.3712873697915171
+  ],
+  "measured_descent_corrections": [
+    [
+      90,
+      23.1980931137743,
+      1.8000000000000238
+    ],
+    [
+      92,
+      9.317873073874328,
+      3.6000000000000476
+    ]
+  ],
+  "ras_final_glb_sha256": "884abc31ff150c22be4c916148d2c11fbb552fddb454445f138ec177f509de59",
+  "package_sha256": "015642aa72798d26dab90481d1c01c4cad434ce901c1b66d4ffdfdbf57bbcd54",
+  "trace_sha256": "7f7b454366ba22780573d733853f9c533b2b4580db1a0f6afedf348e4391b985"
+}

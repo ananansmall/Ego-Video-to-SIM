@@ -1,0 +1,321 @@
+{
+  "source_video": "chairbottle.mp4",
+  "source_video_path": "/cto_studio/linzhengan/mano_ws/HaWoR/example/chairbottle.mp4",
+  "source_video_sha256": "fd34647b98a32492e2bf1a13ac59f48364f1967fa79ae0f1e3669210c37e5cd9",
+  "source_range": [
+    0,
+    591
+  ],
+  "instruction": "Contact-anchored diagnostic: desk to wooden chair, physical regrasp, then white chair.",
+  "source_registration": "contact-anchored diagnostic; source camera registration not verified",
+  "source_timing_evidence": {
+    "file": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/chair-r1-v5/ef3r-contact-audit/reviewed_source_windows.json",
+    "verified_mesh_collision": false,
+    "reviewed_source_windows": {
+      "first_grasp_closure": {
+        "source_window_inclusive": [
+          24,
+          36
+        ],
+        "lift_visible_by": 42
+      },
+      "wooden_chair_release_start": {
+        "source_window_inclusive": [
+          156,
+          168
+        ],
+        "hand_away_at": [
+          192,
+          204
+        ]
+      },
+      "wooden_chair_regrasp": {
+        "source_window_inclusive": [
+          222,
+          228
+        ]
+      },
+      "white_chair_release_start": {
+        "source_window_inclusive": [
+          570,
+          576
+        ],
+        "hand_clear_by": 588
+      }
+    }
+  },
+  "supports": {
+    "desk_table": {
+      "center": [
+        1.5125039249999999,
+        0.05826639,
+        0.4186122193514274
+      ],
+      "half_extents": [
+        0.253473105,
+        0.18902798
+      ],
+      "yaw": 0.0,
+      "collision_mesh": "scene_assets/desk.obj",
+      "source_actor": "table_0"
+    },
+    "wooden_chair": {
+      "center": [
+        0.8025429550000001,
+        0.793153435,
+        0.22653003410468267
+      ],
+      "half_extents": [
+        0.15345868499999998,
+        0.164371465
+      ],
+      "yaw": 0.0,
+      "collision_mesh": "scene_assets/table.obj",
+      "source_actor": "wooden chair_0"
+    },
+    "white_plastic_chair": {
+      "center": [
+        0.40033161,
+        -0.33952883,
+        0.2196893108976708
+      ],
+      "half_extents": [
+        0.31059248,
+        0.25563165
+      ],
+      "yaw": 0.0,
+      "collision_mesh": "scene_assets/chair.obj",
+      "source_actor": "white plastic chair_0"
+    }
+  },
+  "contact_refinement": {
+    "target_jaw_gap_max_mm": 3.463793995431138,
+    "grasp_window": [
+      24,
+      36
+    ],
+    "stationary_on_table_through_frame": 41
+  },
+  "initial_case_bottom_above_table_mm": 0.9167851931359272,
+  "final_case_bottom_above_chair_mm": 0.9334657006110636,
+  "mobile_release": {
+    "support_name": "chair",
+    "seat_frame": 567,
+    "open_clearance_m": 0.004,
+    "scene_asset": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/chair-full-luna-20261116-route-b/package/scene_assets"
+  },
+  "full_scene": {
+    "source_sha256": "fd34647b98a32492e2bf1a13ac59f48364f1967fa79ae0f1e3669210c37e5cd9",
+    "ras_final_glb_sha256": "adaffe33029a47cd569b6a6e3b03defa15bc1f7666e201e55dfa309a55addb57",
+    "support_nodes": {
+      "table": [
+        "wooden chair_0"
+      ],
+      "chair": [
+        "white plastic chair_0"
+      ],
+      "desk": [
+        "table_0"
+      ]
+    },
+    "dynamic_nodes": [
+      "plastic bottle_0"
+    ],
+    "world_from_gltf": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "scale": 1.0,
+    "mirror_from_source": true,
+    "files": {
+      "table.obj": "b2aa90374defb4ea8fcd461749978755f64e997d0478b5dcaa8bf8f9e9c2c0a0",
+      "chair.obj": "0f655374b3d34bc0984fc5c12bb110a18acf452e173be3df80d35dea4e6ed861",
+      "desk.obj": "234f2a938d35978a335612972b0bc82b76dc50c0d2819ba41ac3f6f3b9eaf0aa",
+      "final_scene_world.glb": "267462c2612b2f507edde86d164a030c15498ab991b9bc64ff09eb872a2ebe8c"
+    }
+  },
+  "input_manifest": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/chair-r1-v5/low-crouch/mobile_leg_manifest_paircorr3.json",
+  "input_hashes": {
+    "case_collision_obj": "777b8be9b0b0db664a0d5e4ec460f892370d5bc3807976aca145ccd419d56e41",
+    "case_visual_obj": "0eaaba35643d3dddfe91946fa6fc411880339e01534ea12a1721999ec01736c9",
+    "material_png": "0b43dc43a01cac820ce0c56406a199837536fe54d44dafe44a3aab8337f6d2b3",
+    "material_mtl": "ca4deadbb314a7d180f552345fc0411e5becebcbb61fac04171a2f364eb9f396",
+    "wood_collision_obj": "b2aa90374defb4ea8fcd461749978755f64e997d0478b5dcaa8bf8f9e9c2c0a0",
+    "white_collision_obj": "0f655374b3d34bc0984fc5c12bb110a18acf452e173be3df80d35dea4e6ed861",
+    "desk_collision_obj": "234f2a938d35978a335612972b0bc82b76dc50c0d2819ba41ac3f6f3b9eaf0aa"
+  },
+  "drop_gates": {
+    "gates": {
+      "wood_drop": {
+        "pass": true,
+        "evidence": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/seat-collision-repair/projection-v5/validation.json",
+        "evidence_sha256": "98ce0985953f4ed9c73300f3c4029781a8a47111e5b53d703c2765d35a2496bb",
+        "source_frame": 198,
+        "support": "repaired wooden chair seat at original XY",
+        "dt_s": 0.004,
+        "steps": 500,
+        "final_tilt_deg": 0.0593470253239,
+        "tail_xy_drift_mm": 0.0,
+        "tail_support_only_steps": 125,
+        "other_contacts": 0,
+        "repaired_mesh": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/seat-collision-repair/projection-v5/wood_seat_collision.obj",
+        "repaired_mesh_sha256": "b2aa90374defb4ea8fcd461749978755f64e997d0478b5dcaa8bf8f9e9c2c0a0"
+      },
+      "white_drop": {
+        "pass": true,
+        "evidence": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/chair-gravity-placement/ring5-tests/summary.json",
+        "evidence_sha256": "5a51de6cbda07f4f22f1a478204608829d4787588fcb2bccc1a66eed6bddbf6a",
+        "source_frame": 588,
+        "support": "white plastic chair seat",
+        "dt_s": 0.004,
+        "steps": 500,
+        "final_tilt_deg": 0.21028928664640814,
+        "max_tilt_deg": 2.4563870183981633,
+        "final_xy_drift_mm": 0.0,
+        "tail_support_only_steps": 125,
+        "unexpected_or_ground_contact_steps": 0,
+        "repaired_mesh": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/stage5-contact-luna-high-20261112/chair-gravity-physics/run-v5-corrected/assets/white plastic chair_0.obj",
+        "repaired_mesh_sha256": "0f655374b3d34bc0984fc5c12bb110a18acf452e173be3df80d35dea4e6ed861"
+      }
+    }
+  },
+  "note": "Visual static-scene GLB omits only the dynamic bottle node; all remaining v5 geometry/transforms are preserved. Collision supports and bottle collider are manifest-bound. This is a source-indexed, contact-anchored diagnostic unless registration is separately verified.",
+  "torso_pitch_limit_deg": [
+    35.0,
+    45.0,
+    18.0
+  ],
+  "torso_pitch_tracking_margin_deg": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "ik_initial_arm_seed_rad": [
+    -1.371660287817086,
+    2.526188909143651,
+    -2.1413321113041173,
+    -0.9728941257421385,
+    -0.4528674689711068,
+    -0.5154453785872336,
+    -0.13515960510386854,
+    -0.04175987520240855,
+    -0.1277005609744739,
+    0.03304874958112066
+  ],
+  "base_reference_xy_tolerance_m": 1e-06,
+  "base_reference_yaw_tolerance_deg": 0.0001,
+  "multi_release_events": [
+    {
+      "event_id": "wood_drop",
+      "source_window": [
+        156,
+        168
+      ],
+      "request_frame": 156,
+      "seat_frame_source": 198,
+      "support_actor_id": "wooden_chair",
+      "object_actor_id": "plastic_bottle",
+      "source_actor_id": "plastic bottle_inst0"
+    },
+    {
+      "event_id": "wood_regrasp",
+      "source_window": [
+        222,
+        228
+      ],
+      "support_actor_id": "wooden_chair",
+      "object_actor_id": "plastic_bottle",
+      "source_actor_id": "plastic bottle_inst0"
+    },
+    {
+      "event_id": "white_drop",
+      "source_window": [
+        570,
+        576
+      ],
+      "request_frame": 570,
+      "support_actor_id": "white_plastic_chair",
+      "object_actor_id": "plastic_bottle",
+      "source_actor_id": "plastic bottle_inst0"
+    }
+  ],
+  "full_sequence_target_sha256": "88898e73333246b01e197ec4cc20f9fa8aee8ea2576deee8ec4e1bd6e9750d37",
+  "objects": {
+    "plastic_bottle": {
+      "mesh": "case_metric.obj",
+      "collision_mesh": "case_collision.obj",
+      "texture": "material_0.png",
+      "mass_kg": 0.08,
+      "mass_provenance": "Historical R1 Chairbottle replay value from examples/chairbottle/chair-full-luna-20261116/replay_multicycle.py; physical bottle mass was not measured."
+    }
+  },
+  "scene_visual": "scene_assets/final_scene_world.glb",
+  "support_height_m": 0.045,
+  "release_support_fraction": 0.5,
+  "base_reference_yaw_contract": "absolute world SE2, with validated footprint route",
+  "support_id_contract": {
+    "desk_table": "source table_0, collision mesh scene_assets/desk.obj",
+    "wooden_chair": "source wooden chair_0, collision mesh scene_assets/table.obj",
+    "white_plastic_chair": "source white plastic chair_0, collision mesh scene_assets/chair.obj",
+    "empty_string": "no expected support while carrying"
+  },
+  "run_scope": "Full 592-row route-B diagnostic. F42-150 object/pad transfer and route-B station path are legacy interpolated/contact-anchored inputs, not source-camera-registered motion. Do not treat as a source-fidelity or training pass.",
+  "target_input": {
+    "source_package": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/chairbottle/chair-full-luna-20261116-route-b/package",
+    "paired_targets_sha256_before_id_annotation": "88898e73333246b01e197ec4cc20f9fa8aee8ea2576deee8ec4e1bd6e9750d37",
+    "added_arrays_only": [
+      "object_ids",
+      "support_ids"
+    ],
+    "unchanged_motion_arrays": [
+      "src_frames",
+      "video_fps",
+      "grip_states",
+      "grip",
+      "T_world_pad",
+      "T_world_object",
+      "base_reference_se2"
+    ],
+    "source_range": [
+      0,
+      591
+    ],
+    "support_timeline_source": "Existing reviewed source support/release windows and target pair; support IDs annotate expected physical support phases only."
+  },
+  "comparison_runs": [
+    "examples/chairbottle/chair-full-luna-20261116",
+    "examples/chairbottle/chair-full-luna-20261116-route-b"
+  ],
+  "asset_sha256": {
+    "case_metric.obj": "0eaaba35643d3dddfe91946fa6fc411880339e01534ea12a1721999ec01736c9",
+    "case_collision.obj": "777b8be9b0b0db664a0d5e4ec460f892370d5bc3807976aca145ccd419d56e41",
+    "material_0.png": "0b43dc43a01cac820ce0c56406a199837536fe54d44dafe44a3aab8337f6d2b3",
+    "material.mtl": "ca4deadbb314a7d180f552345fc0411e5becebcbb61fac04171a2f364eb9f396",
+    "scene_assets/table.obj": "b2aa90374defb4ea8fcd461749978755f64e997d0478b5dcaa8bf8f9e9c2c0a0",
+    "scene_assets/chair.obj": "0f655374b3d34bc0984fc5c12bb110a18acf452e173be3df80d35dea4e6ed861",
+    "scene_assets/desk.obj": "234f2a938d35978a335612972b0bc82b76dc50c0d2819ba41ac3f6f3b9eaf0aa",
+    "scene_assets/final_scene_world.glb": "267462c2612b2f507edde86d164a030c15498ab991b9bc64ff09eb872a2ebe8c"
+  }
+}

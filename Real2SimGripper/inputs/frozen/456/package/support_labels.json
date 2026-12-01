@@ -1,0 +1,1013 @@
+{
+  "rule": {
+    "source": "RAS case mesh bottom and projected footprint against the same RAS table/chair support map",
+    "bottom_gap_tolerance_m": 0.003,
+    "footprint_rule": "case mesh XY bounds overlap RAS support rectangle after support-yaw transform",
+    "support_ids_are_contact_candidates": true,
+    "physics_release_still_requires_measured_impulse": true
+  },
+  "support_intervals": {
+    "table": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79
+    ],
+    "chair": [
+      147,
+      163,
+      216,
+      217,
+      218,
+      219,
+      220,
+      221,
+      222,
+      223,
+      224,
+      225,
+      226,
+      227,
+      228,
+      229,
+      230,
+      231,
+      232,
+      233,
+      234,
+      235,
+      236,
+      237,
+      238,
+      239,
+      240,
+      241,
+      242,
+      243,
+      244,
+      245,
+      246,
+      247,
+      248,
+      249,
+      250,
+      251,
+      252,
+      253,
+      254,
+      255,
+      256,
+      257,
+      258,
+      259,
+      260,
+      261,
+      262,
+      263,
+      264,
+      265,
+      266,
+      267,
+      268,
+      269,
+      270,
+      271,
+      272,
+      273,
+      274,
+      275,
+      276,
+      277,
+      278,
+      279,
+      280,
+      281,
+      282,
+      283,
+      284,
+      285,
+      286,
+      287,
+      288,
+      289,
+      290,
+      291,
+      292,
+      293,
+      294,
+      295,
+      296,
+      297,
+      298,
+      299
+    ]
+  },
+  "labeled_rows": [
+    {
+      "source_frame": 0,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 1,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 2,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 3,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 4,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 5,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 6,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 7,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 8,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 9,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 10,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 11,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 12,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 13,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 14,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 15,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 16,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 17,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 18,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 19,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 20,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 21,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 22,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 23,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 24,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 25,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 26,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 27,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 28,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 29,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 30,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 31,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 32,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 33,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 34,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 35,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 36,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 37,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 38,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 39,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 40,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 41,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 42,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 43,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 44,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 45,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 46,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 47,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 48,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 49,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 50,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 51,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 52,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 53,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 54,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 55,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 56,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 57,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 58,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 59,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 60,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 61,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 62,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 63,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 64,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 65,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 66,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 67,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 68,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 69,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 70,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 71,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 72,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 73,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 74,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 75,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 76,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 77,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 78,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 0.4996456972745644
+    },
+    {
+      "source_frame": 79,
+      "support_id": "table",
+      "mesh_bottom_gap_mm": 2.2303766479566667
+    },
+    {
+      "source_frame": 147,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.6839308723879398
+    },
+    {
+      "source_frame": 163,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -0.06107871706595436
+    },
+    {
+      "source_frame": 216,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": 2.200366054769143
+    },
+    {
+      "source_frame": 217,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": 0.9288980621726672
+    },
+    {
+      "source_frame": 218,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": 0.02365381507274389
+    },
+    {
+      "source_frame": 219,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -0.5583816770462491
+    },
+    {
+      "source_frame": 220,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -0.8745352314881716
+    },
+    {
+      "source_frame": 221,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -0.9973996141319219
+    },
+    {
+      "source_frame": 222,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 223,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 224,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 225,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 226,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 227,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 228,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 229,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 230,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 231,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 232,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 233,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 234,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 235,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 236,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 237,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 238,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 239,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 240,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 241,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 242,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 243,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 244,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 245,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 246,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 247,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 248,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 249,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 250,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 251,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 252,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 253,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 254,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 255,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 256,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 257,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 258,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 259,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 260,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 261,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 262,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 263,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 264,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 265,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 266,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 267,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 268,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 269,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 270,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 271,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 272,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 273,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 274,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 275,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 276,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 277,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 278,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 279,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 280,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 281,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 282,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 283,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 284,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 285,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 286,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 287,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 288,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 289,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 290,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 291,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 292,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 293,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 294,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 295,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 296,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 297,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 298,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    },
+    {
+      "source_frame": 299,
+      "support_id": "chair",
+      "mesh_bottom_gap_mm": -1.0157876612172378
+    }
+  ]
+}

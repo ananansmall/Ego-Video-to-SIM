@@ -1,0 +1,16 @@
+{
+  "source_video": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/inputs/frozen/456/456483158.mp4",
+  "source_video_sha256": "5bbe3bc8b3b22258ec14f675699c79bd7e533ba743a17318ae9c20816ba54fc2",
+  "frames": 300,
+  "valid_frames_by_side": [
+    0,
+    300
+  ],
+  "contact_candidate_frames_by_side": [
+    0,
+    106
+  ],
+  "intrinsic_source": "EgoFound3R intrinsics",
+  "fit_mano": false,
+  "seconds": 26.72564470395446
+}

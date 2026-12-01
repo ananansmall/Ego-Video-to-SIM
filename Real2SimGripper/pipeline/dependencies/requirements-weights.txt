@@ -1,0 +1,21 @@
+# Real2SimGripper 模型权重来源清单（UTF-8；以 TAB 分隔）
+# 列：用途 / 发布方来源 / 项目根目录下的目标 / 恢复提示
+# 这是模型清单。Python 包依赖另见 requirements-r1-physics.txt、requirements-pink-worker.txt。
+# 已冻结的 7 号桌面物理例子、五样本输入 check 均不需要下载本清单的模型。
+# Hugging Face 示例（从项目根目录运行，已获授权的 gated 模型先执行 hf auth login）：
+# hf download WANG-XIXI/ViDiHand --include "vidihand_v2/*" --local-dir third_party/ViDiHand2/checkpoints
+# hf download facebook/VGGT-Omega vggt_omega_1b_512.pt --local-dir weights
+# hf download Qwen/Qwen3.8-27B --local-dir weights/Qwen3.8-27B
+# 按实际执行模块下载。model-runtime-volumes 是服务器历史整包，最终交付无需同步。
+ViDiHand2 双手 3D	https://huggingface.co/WANG-XIXI/ViDiHand/tree/main/vidihand_v2	third_party/ViDiHand2/checkpoints/vidihand_v2/	vdm.safetensors、projector.safetensors
+EgoFound3R 手部接触观测	https://huggingface.co/Frank-F2021/EgoFound3R	third_party/EgoFound3R/checkpoints/EgoFound3R.pt	按发布仓取得 EgoFound3R.pt
+VGGT-Omega 相机/几何	https://huggingface.co/facebook/VGGT-Omega/blob/main/vggt_omega_1b_512.pt	weights/vggt_omega_1b_512.pt	使用 1B 512 版本
+SAM3 分割	https://huggingface.co/facebook/sam3	third_party/ReplicateAnyScene/models/SAM3/sam3.pt	先申请访问并登录
+SAM 3D Objects 物体建模	https://huggingface.co/facebook/sam-3d-objects	third_party/ReplicateAnyScene/models/SAM3D/checkpoints/	按 third_party/SAM3D-Objects/doc/setup.md 布置；本地改名或转换的文件可从分卷恢复
+CLIP 场景语义	https://huggingface.co/openai/clip-vit-base-patch32	weights/clip-vit-base-patch32/	模型、分词器与预处理配置一并下载
+Qwen RAS/VLM	https://huggingface.co/Qwen/Qwen3.8-27B	weights/Qwen3.8-27B/	完整 safetensors 分片、索引及处理器；dgx59 约 52 GiB
+AGILE DINOv3	https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m	weights/AGILE/dinov3/	见 third_party/AGILE/docs/installation.md；按发布方要求申请访问
+MoGe 深度	https://huggingface.co/Ruicheng/moge-2-vitl-normal ; https://huggingface.co/Ruicheng/moge-3-vitl	weights/MoGe/model.pt	AGILE 支持 v2/v3；现有本地文件与具体发布版本未逐字节确认，精确复现用备份
+4D-HOF 手物交互	https://huggingface.co/eggplant71/4D-HOF	third_party/4D-HOF/checkpoints/4dhof.pth	在 4D-HOF 根目录 bash download_assets.sh，用上游清单校验
+MANO 右手模型	https://mano.is.tue.mpg.de/	third_party/ViDiHand2/checkpoints/mano/MANO_RIGHT.pkl ; weights/AGILE/MANO/MANO_RIGHT.pkl	使用获许可的 MANO 模型；AGILE 附属网格/掩膜按原实验恢复
+DINOv2 Torch 缓存	https://github.com/facebookresearch/dinov2	weights/torch-cache/hub/checkpoints/dinov2_vitl14_reg4_pretrain.pth	ViT-L/14 with registers；保留已有缓存可离线恢复

@@ -1,0 +1,104 @@
+{
+  "cases": {
+    "456": {
+      "stage0": "inputs/frozen/456/stage0_trace.npz",
+      "package": "inputs/frozen/456/package",
+      "video": "inputs/frozen/456/456483158.mp4",
+      "sha256": {
+        "stage0": "c33e63d10abb0f2cf2fb4bae7b60a23489d50ab2d38480874b8b3056814350c8",
+        "video": "5bbe3bc8b3b22258ec14f675699c79bd7e533ba743a17318ae9c20816ba54fc2",
+        "pair": "d2a39cfa072c373aee486f370dbfc34877ff3e52404ffaca2f21ffd6c1f2d445",
+        "geometry": "9de9932c15b32ca73b8ad94894f674bb8ef5373208746d12e15c7a0617048c22"
+      },
+      "geometry_assets_sha256": {
+        "scene_assets/case_metric.obj": "3fb7ed863fc096573874af6661cd11b8c42f286b16d723e09ee8f7912bb18878",
+        "scene_assets/chair.obj": "9ce39a099f1be586ee1920224f556d3f0c80699d7791c4cad7b23f7edd02d9b3",
+        "scene_assets/final_scene_world.glb": "163a8785b9c505ed8cbcbcf0ed55efc5d331cb73a070f2c157ee3bae3afcac0f",
+        "scene_assets/material_0.png": "c3fe4bd649b00ccc3db900c5c8bfd25f2491f6db62483094fcc0b25c7c3698e9",
+        "scene_assets/table.obj": "e29d2050ccaa0e0e3fa95d5241fabff887a84ace40bab31516dafc7f553f87ec"
+      }
+    },
+    "chairbottle": {
+      "stage0": "inputs/frozen/chairbottle/stage0_trace.npz",
+      "package": "inputs/frozen/chairbottle/package",
+      "video": "inputs/frozen/chairbottle/chairbottle.mp4",
+      "source_cameras": "inputs/frozen/chairbottle/vggt_source_cameras.npz",
+      "registered_cameras": "inputs/frozen/chairbottle/registered_cameras_37frames.npz",
+      "sha256": {
+        "stage0": "544130c4c905e1859004ff642d919f92fa0d558bf1ae423a524b0160142b2bfc",
+        "video": "fd34647b98a32492e2bf1a13ac59f48364f1967fa79ae0f1e3669210c37e5cd9",
+        "pair": "729d7922303b6ddc35abc493185fe85428010d89396902cbf0f20499d79dc968",
+        "geometry": "6403dec73e0993639188fc17554692ececc4dd6f41ef342eb000b3812c7f850b",
+        "source_cameras": "49162c535ec7ae704970e7c1e93252749c87e63e16ea219d8f5d649b13b17513",
+        "registered_cameras": "5fc438f3545a2b484db46842590a7acb813cffb3b2571cd14e14852f0fd706c2"
+      },
+      "geometry_assets_sha256": {
+        "case_collision.obj": "777b8be9b0b0db664a0d5e4ec460f892370d5bc3807976aca145ccd419d56e41",
+        "case_metric.obj": "0eaaba35643d3dddfe91946fa6fc411880339e01534ea12a1721999ec01736c9",
+        "material.mtl": "ca4deadbb314a7d180f552345fc0411e5becebcbb61fac04171a2f364eb9f396",
+        "material_0.png": "0b43dc43a01cac820ce0c56406a199837536fe54d44dafe44a3aab8337f6d2b3",
+        "scene_assets/chair.obj": "0f655374b3d34bc0984fc5c12bb110a18acf452e173be3df80d35dea4e6ed861",
+        "scene_assets/desk.obj": "234f2a938d35978a335612972b0bc82b76dc50c0d2819ba41ac3f6f3b9eaf0aa",
+        "scene_assets/final_scene_world.glb": "267462c2612b2f507edde86d164a030c15498ab991b9bc64ff09eb872a2ebe8c",
+        "scene_assets/table.obj": "b2aa90374defb4ea8fcd461749978755f64e997d0478b5dcaa8bf8f9e9c2c0a0"
+      }
+    },
+    "ep4": {
+      "stage0": "inputs/frozen/ep4/stage0_trace.npz",
+      "package": "inputs/frozen/ep4/package",
+      "video": "inputs/frozen/ep4/file-003.mp4",
+      "sha256": {
+        "stage0": "b3877fcef5f8a482c5b5364b7b0f585336fcd1e3a57ee29958d62efe17959cd2",
+        "video": "ec3829d7ef36a16ec157c8d011665d68aa8bf480678e8f53c630d2d3950dcae2",
+        "pair": "e9117108fe90781207fde62b339569a39108700316bd020f52f9cbe89ef64254",
+        "geometry": "265c9ff2aef040b56dbc7f040d1b8ca260688e8c66a61382c7f6997fc84f49c1"
+      },
+      "geometry_assets_sha256": {
+        "small_flask_support_collider.obj": "71b51355af28c054bfba66657388018f979c82ea5a12d78067c6a46ca9855b1f",
+        "small_flask_textured_metric.glb": "a6793e430b50067f4b9106e3d34537b28ba41bfa09d2218f0bcbc1d47ad1f88f"
+      }
+    },
+    "hot3d": {
+      "stage0": "inputs/frozen/hot3d/stage0_trace.npz",
+      "package": "inputs/frozen/hot3d/package",
+      "video": "inputs/frozen/hot3d/hot3d_002078_214camera.mp4",
+      "sha256": {
+        "stage0": "c0750f4ff5711e45e8b8e13685c880b9c3d15adec58c1419080c3f23ceb8dc7a",
+        "video": "170db97030ad832aa7742ec96ed079425cae8c08376cab7de108e32079c2d71d",
+        "pair": "54ac6b0be85fab6dcf1c817acf0bf11836642ed6c1183d8668150d50ada13bed",
+        "geometry": "d910b4ff076ed8048d53c8ecdf1a7a2d3f5a1c3535930362927f7cc63f0c9a8e"
+      },
+      "geometry_assets_sha256": {
+        "assets/obj_000012.glb": "458c137499e67469158294b5eac1c65afeb88e3d0ccb1e81101f4c146c898f10"
+      }
+    },
+    "hoi4d": {
+      "stage0": "inputs/frozen/hoi4d/stage0_trace.npz",
+      "package": "inputs/frozen/hoi4d/package",
+      "video": "inputs/frozen/hoi4d/ZY20210800001_H1_C5_N15_S57_s03_T1.mp4",
+      "sha256": {
+        "stage0": "fe7bb87cd88ec063eeb489b6e9487b499b6f8b8fd857c6460cba7ae25e7b1a3e",
+        "video": "0752cd076c7dc2cfa2131289d32b0745af4dd765a1c25fb5b3ad65198440a4fd",
+        "pair": "3b18e22f3e9c679130e72192aa1d5aeb8d218d1314e3d49ca5e343e9ce3ab6eb",
+        "geometry": "2887006de88302054ccca4865c0bf5c54b8445fc1c080249d4c09c3eed7fb3da"
+      },
+      "geometry_assets_sha256": {
+        "assets/carton_collision.obj": "735fbded7ee512fcd17840e3519de2cd95e66324dccff57be39feaf991ee0b20"
+      }
+    }
+  },
+  "runner_args": [
+    "--contact-policy",
+    "--speed",
+    ".5",
+    "--no-second-pass",
+    "--carry-path",
+    "source",
+    "--settled-release",
+    "--measured-lock-rejoin",
+    "--pink-acquire-ik",
+    "--acquire-clearance",
+    "--no-head-ik"
+  ],
+  "physics_config": "configs/mobile/mobile_physics_gates.json"
+}

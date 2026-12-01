@@ -12,7 +12,8 @@ from pathlib import Path
 import numpy as np
 
 # ── 路径常量 ──
-GALAXEA_SIM_PATH = Path("/home/an/robot_world_ws/src/GalaxeaManipSim")
+# GalaxeaManipSim: 使用本仓库内自带副本 (self-contained, 不依赖 /home/an 外部路径)
+GALAXEA_SIM_PATH = Path(__file__).resolve().parents[2] / "libs" / "GalaxeaManipSim"
 R1_MESH_DIR = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "meshes"
 
 # ── 坐标变换 ──

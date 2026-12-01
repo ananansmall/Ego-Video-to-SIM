@@ -1,0 +1,142 @@
+{
+  "source_video": "7.mp4",
+  "grasp_z_m": 0.009,
+  "instruction": "Move the pink duck onto the blue plate.",
+  "supports": {
+    "table": {
+      "center": [
+        -0.00038704543900359295,
+        0.299687787328509,
+        0.78
+      ],
+      "half_extents": [
+        0.5180547022258288,
+        0.34323067310973776
+      ],
+      "yaw": 0.0
+    },
+    "chair": {
+      "center": [
+        -0.05861992398031125,
+        0.597061318524539,
+        0.7834786067231623
+      ],
+      "half_extents": [
+        0.07528873386608285,
+        0.07520880891519477
+      ],
+      "yaw": 0.0
+    }
+  },
+  "contact_refinement": {
+    "grasp_window": [
+      32,
+      40
+    ],
+    "stationary_on_table_through_frame": 40,
+    "target_jaw_gap_max_mm": 4.0
+  },
+  "initial_case_bottom_above_table_mm": 0.5,
+  "final_case_bottom_above_chair_mm": 0.5,
+  "mobile_release": {
+    "scene_asset": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/pickplace7-mobile-grasp/regression-7.O6rrIV/scene_assets",
+    "seat_frame": 90,
+    "support_name": "blue plate",
+    "open_clearance_m": 0.018
+  },
+  "full_scene": {
+    "source_sha256": "87cc82580b40ebaec42f60c9a873edae8fe956011c1c8939a6f6585b23d80270",
+    "ras_final_glb_sha256": "884abc31ff150c22be4c916148d2c11fbb552fddb454445f138ec177f509de59",
+    "support_nodes": {
+      "table": [
+        "same_source_red_tabletop"
+      ],
+      "plate": [
+        "blue plate_0"
+      ]
+    },
+    "dynamic_nodes": [
+      "pink rubber duck_0"
+    ],
+    "measured_table": {
+      "map_sha256": "09b5382909fbea65d0f97f18e965da630f734851fcba78c98ed6fe4c4dbcdadb",
+      "red_points": 311040,
+      "plane_normal": [
+        0.003974771264621245,
+        0.006234524978258035,
+        0.9999726655722592
+      ],
+      "roi_residual_p80_mm": 2.54963575735481,
+      "selected_red_inlier_fraction": 0.6584362139917695,
+      "inlier_count": 3895
+    },
+    "plate_alignment": {
+      "measured_height_mm": 8.523061900524652,
+      "raw_height_mm": 69.8269920649368,
+      "height_scale": 0.1470493824921061,
+      "pitch_correction_deg": 7.516847142443599,
+      "observation_count": 3656,
+      "world_adjustment": [
+        [
+          0.9914339820873187,
+          -0.00048573237842412673,
+          0.13060789879076673,
+          -0.10593829137803237
+        ],
+        [
+          -0.00048573237842412673,
+          0.999972456753435,
+          0.007406064984605829,
+          -0.006007185457908015
+        ],
+        [
+          -0.01920581086577374,
+          -0.0010890572826826965,
+          0.1457857046302308,
+          0.6650289213740038
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "world_from_gltf": [
+      [
+        -0.4602840202132909,
+        -0.0021911139998449475,
+        -0.05798844517429983,
+        -0.11673032397946856
+      ],
+      [
+        0.05800052064829766,
+        -0.0026391614155539147,
+        -0.46028014778996423,
+        0.6241325486047002
+      ],
+      [
+        -0.0018440061874871144,
+        0.4639149424888841,
+        -0.002892368357967965,
+        0.7825462215315955
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "mirror_from_source": true,
+    "scale": 0.4639276236849906,
+    "camera_center_p95_mm": 14.54195032247627,
+    "camera_angle_p95_deg": 0.9044114758305518,
+    "files": {
+      "chair.obj": "ea61833340c53f7f3418f4267323f8f0e05e606d3f64dd093251c9ef4b31f485",
+      "table.obj": "e3379ed2c39b752d83fc70b07f46e3903a4e25eec5814248bd37e98a51cb77ad",
+      "final_scene_world.glb": "739b7841d01beb6cdc9dae70d892983244233486553b8ae60288d1751e0d6bf5"
+    }
+  }
+}

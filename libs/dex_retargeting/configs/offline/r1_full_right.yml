@@ -1,6 +1,6 @@
 retargeting:
   type: position
-  urdf_path: /home/an/robot_world_ws/src/GalaxeaManipSim/galaxea_sim/assets/r1/robot.urdf
+  urdf_path: /cto_studio/linzhengan/3d_ws/Ego-Video-to-SIM/libs/GalaxeaManipSim/galaxea_sim/assets/r1/robot.urdf
 
   target_joint_names: [ "right_gripper_finger_joint1", "right_gripper_finger_joint2" ]
   target_link_names: [ "right_gripper_finger_link1", "right_gripper_finger_link2"]

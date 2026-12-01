@@ -1,0 +1,65 @@
+{
+  "objects": {
+    "can": {
+      "mesh": "assets/obj_000012.glb",
+      "mass_kg": 0.3
+    }
+  },
+  "supports": {
+    "stool": {
+      "center": [
+        -0.024417626920781532,
+        0.394448027558963,
+        0.9628931659547408
+      ],
+      "half_extents": [
+        0.15,
+        0.15
+      ]
+    },
+    "table": {
+      "center": [
+        -0.6782814142902804,
+        0.740074687270192,
+        0.8055684616428997
+      ],
+      "half_extents": [
+        0.2,
+        0.2
+      ]
+    }
+  },
+  "ik_initial_arm_seed_rad": [
+    0.1570795476436615,
+    0.034891773015260696,
+    -0.022875966504216194,
+    -0.26054647564888,
+    1.5000056028366089,
+    -0.7928182482719421,
+    1.950846552848816,
+    2.80604887008667,
+    -1.0808520317077637,
+    -1.2475553750991821
+  ],
+  "render_target_height_m": 1.2128931659547408,
+  "release_support_fraction": 0.5,
+  "provenance": {
+    "source_tar": "/cto_studio/linzhengan/dataset/hot3d/train_aria/clip-002078.tar",
+    "source_uid": "183136364331389",
+    "hand_side": "right",
+    "object_name": "can, mesh obj_000012.glb",
+    "fixture_mapping": "grasp frame anchored to the frozen 456 seed pad pose; source vertical axis aligned to world +z (level supports); heading rotated so the mean hold-row pad facing points +x; differs from render/hot3d_ik.py seed_pad@inv(pad[0]) which does not preserve source gravity (that baseline never modeled supports)",
+    "retarget": "official MANOHandModel FK -> large_range_track.mano_gripper_pose(j0,j4,j8) + FINGER_ORIGIN_X",
+    "grasp_anchor": "fit_pinch opposed contact pair on the mesh near the observed MANO fingertips (same-side wrap cannot drive an opposed jaw); chord width=0.0657 m, q_close=0.0342 (4mm pinch preload), q_open=0.0394; pad blended in at F24-F31 and out at F118-F122, following scene_agile/refine_contact_windows.py",
+    "supports_note": "local-scale support pads under the measured rest poses (half extents 0.15/0.2 m), not a furniture reconstruction; body-clearance 0.35 m enforced on the base line after the first run swept torso_link2 across the table",
+    "grasp_release_evidence": {
+      "grasp_onset_frame": 29,
+      "place_start_frame": 110,
+      "release_onset_frame": 118,
+      "criterion": "windowed displacement STAT_M=15mm; pad(object-center) proximity 100mm at onset; release after deceleration below 0.05 m/s with increasing wrist distance"
+    },
+    "base_reference": "rate-limited follower of the smoothed pad line at the fallback stand-off, clamped outside every support footprint by 0.35 m",
+    "post_clip_continuation_rows": 0,
+    "mass_kg": "nominal simulator mass, unmeasured"
+  }
+}

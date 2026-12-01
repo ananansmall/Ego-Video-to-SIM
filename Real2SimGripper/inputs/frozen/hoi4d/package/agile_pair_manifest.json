@@ -1,0 +1,121 @@
+{
+  "source_video_sha256": "0752cd076c7dc2cfa2131289d32b0745af4dd765a1c25fb5b3ad65198440a4fd",
+  "stage0_sha256": "fe7bb87cd88ec063eeb489b6e9487b499b6f8b8fd857c6460cba7ae25e7b1a3e",
+  "template_pair_sha256": "f37102c9aba126f7633bd1f1042193e47a45a0a736721c72ea490cfc33d702cd",
+  "world_registration_sha256": "eb2c41fd2c3cb24c38ab7ae06d106a0a0a876376fd8ec145c91f41140b04562c",
+  "baseline_sha256": "f37102c9aba126f7633bd1f1042193e47a45a0a736721c72ea490cfc33d702cd",
+  "pair_sha256": "3b18e22f3e9c679130e72192aa1d5aeb8d218d1314e3d49ca5e343e9ce3ab6eb",
+  "window_spec_sha256": "3a68d0cdbfd4132cda2cbc6313d63873a2068f06173d61bedff5f73bb9593ea8",
+  "windows": [
+    {
+      "window_id": "pick",
+      "object_id": "carton",
+      "source_frames": [
+        52,
+        60
+      ],
+      "changed_source_frames": [
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59
+      ],
+      "contact_evidence_frames": [
+        56
+      ],
+      "native_sha256": {
+        "object_poses.npz": "9cdcfc26da2c8d3fe1939eec4bee1ae0b63f58ca8e79a7a4a94302a8d2bbd1cb",
+        "optimized_mano_joints.npz": "c417422b4f403e85a16301403b075e5ce36ce19ff13faae4d910687b034c8ae6",
+        "camera_data.npz": "87837d74d6f134c0b5cff4c42695a5507c4398d88f2f024d7f634f4230aa3284"
+      },
+      "correction_sha256": "a458d2398e0d242a7c6b6be78ed23c7b6bb80724b69e891cca5921c3e1a03213"
+    },
+    {
+      "window_id": "seat",
+      "object_id": "carton",
+      "source_frames": [
+        170,
+        178
+      ],
+      "changed_source_frames": [
+        171,
+        172,
+        173,
+        174,
+        175,
+        176,
+        177
+      ],
+      "contact_evidence_frames": [
+        174
+      ],
+      "native_sha256": {
+        "object_poses.npz": "07751004b9dcec5e983491cda0e84651c0e39503d4f0c5419f741b633e64d5fb",
+        "optimized_mano_joints.npz": "4186bd9013a76aafa349e51d78e1e685d369df903001b4a6c972f5a774e64d76",
+        "camera_data.npz": "78ae05b90d8c5d0568d9c50c7cc6d70c4c0de92b17b322e70832f24bf5b9913f"
+      },
+      "correction_sha256": "7110017fdc3988f7cd318366ae6b2c7d870f74deca020fab1176d1f76b01785f"
+    }
+  ],
+  "outside_frames": 251,
+  "no_contact_optimization_reason": null,
+  "grasp_alignment": {
+    "confirmed_rows": 10,
+    "aligned_rows": 0,
+    "misaligned_rows": 10,
+    "reasons": {
+      "lateral": 1,
+      "vertical": 9
+    },
+    "first_misaligned_source_frame": 54,
+    "max_lateral_mm": 37.0,
+    "max_vertical_mm": 59.6,
+    "frontal_x_range_mm": [
+      -37.6,
+      33.5
+    ]
+  },
+  "native_pair_sha256": "fbdc96b5615b49fb556e9955a6157833ada8320b9b1dbae1e2fe0438ff774661",
+  "execution_handoff": {
+    "source_video_sha256": "0752cd076c7dc2cfa2131289d32b0745af4dd765a1c25fb5b3ad65198440a4fd",
+    "grasp_frame": 56,
+    "release_frame": 175,
+    "evidence": "HOI4D source montage and registered same-frame pick F56 / seat F174, with source move-away beginning after the seat window anchor",
+    "object_id": "carton",
+    "seed_sha256": "0be309376b63c495b1938d8724452a755884c4693e8595311fcbbdda03c533e3",
+    "stage0_ik_csv_sha256": "143ae8fbdf0abd516b5c884ee2153ec66e3ab2dd3c084b8e2631bb1dd3613730",
+    "target_support": "table",
+    "open_width_m": 0.03851529747138491,
+    "closed_width_m": 0.03326529747138491,
+    "object_width_m": 0.06393059494276981,
+    "T_object_pad": [
+      [
+        -6.065391809853164e-16,
+        0.9977588986478533,
+        -0.06691173416541164,
+        8.324609241196833e-17
+      ],
+      [
+        0.9994551315329608,
+        -0.002208533313781707,
+        -0.03293269550209548,
+        3.656263680939575e-18
+      ],
+      [
+        -0.03300666678766312,
+        -0.06687527607139004,
+        -0.9972152512862723,
+        1.107131332485381e-16
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ]
+  }
+}

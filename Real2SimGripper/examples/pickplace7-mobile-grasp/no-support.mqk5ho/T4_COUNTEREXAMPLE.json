@@ -1,0 +1,19 @@
+{
+  "task": "T4 no-support counterexample",
+  "out_dir": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/pickplace7-mobile-grasp/no-support.mqk5ho",
+  "release_window_src": [
+    93,
+    112
+  ],
+  "bilateral_contact_in_window": "20/20",
+  "finger_deviation_from_closed_ref_max_m": 3e-05,
+  "chair_vertical_impulse_in_window_max_ns": 0.0,
+  "chair_impulse_positive_frames": 0,
+  "ground_impulse_max_ns": 0.0,
+  "measured_open_source_frame": null,
+  "release_authorized_source_frame": null,
+  "ground_contact_frames": 0,
+  "training_data_pass": false,
+  "verdict": "PASS (counterexample holds: no load -> no open; training_data_pass=false is the expected label)",
+  "evidence": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/pickplace7-mobile-grasp/no-support.mqk5ho/refined_replay/exec_trace.npz"
+}

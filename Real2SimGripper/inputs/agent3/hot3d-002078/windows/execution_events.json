@@ -1,0 +1,9 @@
+{
+  "source_video_sha256": "170db97030ad832aa7742ec96ed079425cae8c08376cab7de108e32079c2d71d",
+  "grasp_frame": 31,
+  "release_frame": 118,
+  "object_id": "can",
+  "evidence": "HOT3D official hand/object clip 002078, existing geometry.json provenance.grasp_release_evidence and registered pick/seat source montage",
+  "grasp_window_id": "pick",
+  "release_window_id": "seat"
+}

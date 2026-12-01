@@ -1,0 +1,126 @@
+{
+  "source_video_sha256": "170db97030ad832aa7742ec96ed079425cae8c08376cab7de108e32079c2d71d",
+  "stage0_sha256": "c0750f4ff5711e45e8b8e13685c880b9c3d15adec58c1419080c3f23ceb8dc7a",
+  "template_pair_sha256": "574002159169632d3eb124819fa09105dfa3402b175afc6eb9754bd906692c41",
+  "world_registration_sha256": "af9f24519141c321ca9a031fab900d04a156e9f273c1417d2d3cd0a7783c882b",
+  "baseline_sha256": "574002159169632d3eb124819fa09105dfa3402b175afc6eb9754bd906692c41",
+  "pair_sha256": "54ac6b0be85fab6dcf1c817acf0bf11836642ed6c1183d8668150d50ada13bed",
+  "window_spec_sha256": "9572018d365324056d3b9b11bf2b6205d002cf4ad79e339b4bbd9b67f85bca05",
+  "windows": [
+    {
+      "window_id": "pick",
+      "object_id": "can",
+      "source_frames": [
+        26,
+        36
+      ],
+      "changed_source_frames": [
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35
+      ],
+      "contact_evidence_frames": [
+        30,
+        34
+      ],
+      "native_sha256": {
+        "object_poses.npz": "6bddb92b3130e0caf0a317486376daca94df97fdeec55da4059ad6c24af64344",
+        "optimized_mano_joints.npz": "d44c804efffc5fcd71e2f6920f9f5609417e63451a3c9547d01c58c512bfeb8b",
+        "camera_data.npz": "4b976b1a627bef5ca857b66725bb4706b36463dd8a0f039a4011a7a51e82da38"
+      },
+      "correction_sha256": "a3f7505dca95809ff5e24633228da27c3facbfa2d91189bbe10cacb8729b34ff"
+    },
+    {
+      "window_id": "seat",
+      "object_id": "can",
+      "source_frames": [
+        110,
+        120
+      ],
+      "changed_source_frames": [
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119
+      ],
+      "contact_evidence_frames": [
+        112,
+        116
+      ],
+      "native_sha256": {
+        "object_poses.npz": "cc1d9530de461873313c782b8c24e27fbfd0250fd2a83991b20b8f82a588e771",
+        "optimized_mano_joints.npz": "be7394727d9c07a98bc5b44270b06b5b76ffabf0a05e13fc4362c3a5b58d3774",
+        "camera_data.npz": "3113a1baf3c21d62f14b48e0d0dd7e46599fbca564b32c9619d948ec2ca4d60f"
+      },
+      "correction_sha256": "0295553dfe1d06112a933471abcec3afce9c002f51f08fff3e10097a16b3f7e7"
+    }
+  ],
+  "outside_frames": 128,
+  "no_contact_optimization_reason": null,
+  "grasp_alignment": {
+    "confirmed_rows": 14,
+    "aligned_rows": 0,
+    "misaligned_rows": 14,
+    "reasons": {
+      "frontal": 14
+    },
+    "first_misaligned_source_frame": 28,
+    "max_lateral_mm": 8.6,
+    "max_vertical_mm": 19.7,
+    "frontal_x_range_mm": [
+      -10.1,
+      11.8
+    ]
+  },
+  "native_pair_sha256": "47debf60ef902d93784e9dcd55aedb7a7f11a3a99d309fad82356e7070d8e199",
+  "execution_handoff": {
+    "source_video_sha256": "170db97030ad832aa7742ec96ed079425cae8c08376cab7de108e32079c2d71d",
+    "grasp_frame": 31,
+    "release_frame": 118,
+    "evidence": "HOT3D official hand/object clip 002078, existing geometry.json provenance.grasp_release_evidence and registered pick/seat source montage",
+    "object_id": "can",
+    "seed_sha256": "97b2ae5bb6ee108c903ec4c8e09ee3e2e573690692512a1cfc234a6d9c5c54d4",
+    "stage0_ik_csv_sha256": "df54c4e478515c69facd82a6b3565c1ac9b02056a6925f5d0a510e4915bada42",
+    "target_support": "table",
+    "open_width_m": 0.03879278810526588,
+    "closed_width_m": 0.03354278810526588,
+    "object_width_m": 0.06448557621053176,
+    "T_object_pad": [
+      [
+        -0.6126881642400117,
+        0.7897888221450904,
+        -0.02910050746962346,
+        -0.002479562356557675
+      ],
+      [
+        0.006389529045553408,
+        -0.03186971958607925,
+        -0.9994716055846772,
+        0.04123151687390628
+      ],
+      [
+        -0.7902989171220997,
+        -0.6125503816238584,
+        0.014479803772614269,
+        -0.003944946985355204
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ]
+  }
+}

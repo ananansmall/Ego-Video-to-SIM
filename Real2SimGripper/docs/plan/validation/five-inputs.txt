@@ -1,0 +1,6 @@
+456: 5 geometry asset files checked
+chairbottle: 8 geometry asset files checked
+ep4: 2 geometry asset files checked
+hot3d: 1 geometry asset files checked
+hoi4d: 1 geometry asset files checked
+Checked 5 cases: files and configured SHA-256 digests match

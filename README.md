@@ -2,13 +2,20 @@
 
 从第一人称操作视频到机器人仿真的项目集合。将 HaWoR 手部重建与 RAS 场景重建融合，实现人手操作到 R1 机器人仿真的完整映射。
 
-## Real2SimGripper 源码下载
+## 移动操作完整源码发布
 
-[下载最新版源码 ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-latest.zip) · [浏览源码](vendor/Real2SimGripper/) · [发布内容与已知问题](vendor/Real2SimGripper/SOURCE_RELEASE.md)
+[下载本分支 ZIP](https://github.com/ananansmall/Ego-Video-to-SIM/archive/refs/heads/release/real2sim-pipeline-20261202.zip) · [运行入口和示例](Real2SimGripper/README.md) · [数据与权重恢复](Real2SimGripper/docs/plan/RESTORE_README.md)
 
-当前公开版包含视频入口、连续物理回放、轨迹误差报告和五样本回归工具。ZIP 解压后直接得到 Real2SimGripper 目录。运行仿真所需的环境、模型和输入包见[使用说明](vendor/Real2SimGripper/README.md)，文件来源与替换见[快照清单](vendor/Real2SimGripper/SOURCE_EXPORT.json)。
+本分支收录独立仓完整发布树 `2240f2f`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
 
-[历史版本 50ee6bf ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-50ee6bf.zip)
+父仓同步保留 combination 的双手跟踪、R1 渲染与左右手重定向配置，以及它们使用的 libs/GalaxeaManipSim。顶层 HaWoR 和 ReplicateAnyScene 是父仓历史流程的子模块。移动操作实际使用[仓内 RAS 源码](Real2SimGripper/third_party/ReplicateAnyScene/mainv3.py)。
+
+```bash
+git clone --branch release/real2sim-pipeline-20261202 --single-branch https://github.com/ananansmall/Ego-Video-to-SIM.git
+cd Ego-Video-to-SIM/Real2SimGripper
+# 按恢复说明补入 ep4 原片后检查五个样本
+bash pipeline/run_mobile_suite.sh check
+```
 
 ## 快速开始
 

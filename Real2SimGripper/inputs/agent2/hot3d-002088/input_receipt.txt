@@ -1,0 +1,2 @@
+SOURCE_VIDEO=/cto_studio/linzhengan/3d_ws/Real2SimGripper/inputs/agent2/hot3d-002088/002088_rgb_rectified.mp4
+CLIP_FRAMES=48

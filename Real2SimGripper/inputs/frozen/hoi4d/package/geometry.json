@@ -1,0 +1,56 @@
+{
+  "objects": {
+    "carton": {
+      "mesh": "assets/carton_collision.obj",
+      "mass_kg": 0.08
+    }
+  },
+  "supports": {
+    "table": {
+      "center": [
+        -0.01,
+        0.475,
+        0.5070445522806
+      ],
+      "half_extents": [
+        0.375,
+        0.28
+      ]
+    }
+  },
+  "ik_initial_arm_seed_rad": [
+    -0.7928182664249828,
+    2.8060486976478756,
+    -1.2475553430278306,
+    0.5648259098580565,
+    1.194440704403598,
+    1.7417427250961508,
+    0.15707959108494635,
+    0.03489213645069433,
+    -0.022875712638523865,
+    -0.26054524514782507
+  ],
+  "base_reference_weight": 8.0,
+  "base_reference_xy_tolerance_m": 0.23,
+  "base_reference_yaw_tolerance_deg": 25,
+  "render_target_height_m": 0.25,
+  "provenance": {
+    "source": "ZY20210800001_H1_C5_N15_S57_s03_T1",
+    "scope": "local table and carton collision proxy; interpolated hand-derived carry between source depth anchors",
+    "mass_kg": "nominal simulator mass, unmeasured",
+    "calibration_source_frames": [
+      32,
+      40
+    ],
+    "source_contact_anchor_frames": [
+      56,
+      174
+    ],
+    "estimated_body_extents_m": [
+      0.06378731425827694,
+      0.05712748086959657,
+      0.13093060157806735
+    ],
+    "fixture_source_depth_file": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/r1_multicontact/runs/humannet-alignment-20261117/source_audit/carton_dims_probe.json"
+  }
+}

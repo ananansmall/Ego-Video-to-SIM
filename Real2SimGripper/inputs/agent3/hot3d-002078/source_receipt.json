@@ -1,0 +1,22 @@
+{
+  "files": {
+    "provenance/geometry.source.json": "cf5d17a30d58684b44ddd677d3a96857ec6d2fe867a052dd31b87ed37c16e1b2",
+    "windows/agile_windows.json": "9572018d365324056d3b9b11bf2b6205d002cf4ad79e339b4bbd9b67f85bca05",
+    "windows/world_registration.json": "af9f24519141c321ca9a031fab900d04a156e9f273c1417d2d3cd0a7783c882b",
+    "windows/seat/correction.npz": "0295553dfe1d06112a933471abcec3afce9c002f51f08fff3e10097a16b3f7e7",
+    "windows/seat/native/aligned/camera_data.npz": "3113a1baf3c21d62f14b48e0d0dd7e46599fbca564b32c9619d948ec2ca4d60f",
+    "windows/seat/native/aligned/object_poses.npz": "cc1d9530de461873313c782b8c24e27fbfd0250fd2a83991b20b8f82a588e771",
+    "windows/seat/native/aligned/optimized_mano_joints.npz": "be7394727d9c07a98bc5b44270b06b5b76ffabf0a05e13fc4362c3a5b58d3774",
+    "windows/pick/correction.npz": "a3f7505dca95809ff5e24633228da27c3facbfa2d91189bbe10cacb8729b34ff",
+    "windows/pick/native/aligned/camera_data.npz": "4b976b1a627bef5ca857b66725bb4706b36463dd8a0f039a4011a7a51e82da38",
+    "windows/pick/native/aligned/optimized_mano_joints.npz": "d44c804efffc5fcd71e2f6920f9f5609417e63451a3c9547d01c58c512bfeb8b",
+    "windows/pick/native/aligned/object_poses.npz": "6bddb92b3130e0caf0a317486376daca94df97fdeec55da4059ad6c24af64344",
+    "original/paired_targets.npz": "574002159169632d3eb124819fa09105dfa3402b175afc6eb9754bd906692c41",
+    "original/retarget_debug.npz": "e40cc59c8ddf1f4087ec0ae6342ff9fba57c9782abdc88689050600d53e5cf15",
+    "original/geometry.json": "d910b4ff076ed8048d53c8ecdf1a7a2d3f5a1c3535930362927f7cc63f0c9a8e",
+    "original/mano_landmarks.npz": "ea9de693d92232eac2b2ec4bc0f216a83d9ee8099cecbbfaf908e8ead0a94026",
+    "original/assets/obj_000012.glb": "458c137499e67469158294b5eac1c65afeb88e3d0ccb1e81101f4c146c898f10"
+  },
+  "geometry_change": "Only mesh file paths are relative to original/. Source geometry bytes retained in provenance/.",
+  "expected_merged_pair_sha256": "eac9cb2bbaf1411ed296ceb12952f0b7576d537c4d2ef451e45db7be1385593d"
+}

@@ -1,0 +1,74 @@
+{
+  "scope": "Trace-only checks. Source scene, grasp geometry, controller limits and rendered media need their own evidence.",
+  "drift_limit_mm": 3.0,
+  "minimum_independent_support_s": 0.5,
+  "carry_slip_limit_mm": 10.0,
+  "runs": [
+    {
+      "run": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/pickplace7-mobile-grasp/regression-7.O6rrIV/refined_replay",
+      "trace_sha256": "8d96b853265bdbbb53dec37f0f045d7a3827558caa1e55cfa64e49a1a8537bff",
+      "source_frames": [
+        0,
+        112
+      ],
+      "physical_time_s": 3.7640000000000002,
+      "reported_training_data_pass": true,
+      "audit_status": "pass",
+      "events": [
+        {
+          "source_events": {
+            "lift": 42,
+            "request": 93,
+            "authorized": 96,
+            "end": 112
+          },
+          "carry_frames": [
+            42,
+            92
+          ],
+          "carry_contact_loss_frames": [],
+          "carry_slip_mm_max": 0.07169481830108076,
+          "carry_turn_deg_max": 0.310956940869344,
+          "early_actual_open_frame": null,
+          "measured_open_frame": 96,
+          "prior_load": [
+            {
+              "frame": 93,
+              "impulse_ns": 0.24545527063310146,
+              "threshold_ns": 0.012556800000000002
+            },
+            {
+              "frame": 94,
+              "impulse_ns": 0.42637287486729747,
+              "threshold_ns": 0.012556800000000002
+            },
+            {
+              "frame": 95,
+              "impulse_ns": 0.3712873697915171,
+              "threshold_ns": 0.0141264
+            }
+          ],
+          "trailing_independent_support_s": 0.532,
+          "independent_support_from_open_s": 0.0,
+          "finger_recontact_frames_after_independent_support": [],
+          "max_displacement_since_open_mm": 6.271309081575237,
+          "last_15_frame_drift_mm": 2.6311885083906255,
+          "checks": {
+            "carry_has_bilateral_contact_each_frame": true,
+            "carry_slip_under_limit": true,
+            "no_open_before_authorization": true,
+            "three_frames_of_load_before_authorization": true,
+            "measured_open_after_gate": true,
+            "continuous_independent_support": true,
+            "no_support_loss_after_first_independent_support": true,
+            "no_finger_recontact_after_independent_support": true,
+            "last_15_frames_independent_support": true,
+            "last_15_frames_drift_under_limit": true,
+            "no_ground_or_furniture_contact": true
+          },
+          "all_audited_checks_pass": true
+        }
+      ]
+    }
+  ]
+}

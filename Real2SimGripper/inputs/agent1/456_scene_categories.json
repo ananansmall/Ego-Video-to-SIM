@@ -1,0 +1,10 @@
+{
+  "source": "/cto_studio/linzhengan/3d_ws/456483158.mp4",
+  "categories_and_relations": {
+    "table": "supported by floor",
+    "chair": "supported by floor",
+    "small black case": "held by hand"
+  },
+  "provenance": "manual labels from the same source video",
+  "video_sha256": "5bbe3bc8b3b22258ec14f675699c79bd7e533ba743a17318ae9c20816ba54fc2"
+}

@@ -1,0 +1,31 @@
+{
+  "objects": {
+    "ep4_small_source_flask": {
+      "mesh": "small_flask_textured_metric.glb",
+      "collision_mesh": "small_flask_support_collider.obj",
+      "mass_kg": 0.04
+    }
+  },
+  "supports": {
+    "source_black_bench": {
+      "center": [
+        -1.102698025217428,
+        -2.1969137579331837,
+        0.7244136083916844
+      ],
+      "half_extents": [
+        0.22053960504348558,
+        0.2459864825485033
+      ],
+      "yaw": 0.0
+    }
+  },
+  "base_reference_xy_tolerance_m": 0.12,
+  "base_reference_yaw_tolerance_deg": 30.0,
+  "native_scene_glb": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/egoexplore/ep4/runs/ep4-ras-05a6120-20261117-0954-stage3-recovery/ras/final_scene.glb",
+  "native_scene_sha256": "8599aabf1f7fefee2e38ff5976a702c25f7aee1ffda324cddbab7b69b4ec8617",
+  "ras_units_per_meter": 0.5894632847209771,
+  "scope": "source-derived endpoint poses and observed right wrist; inferred in-hand object and wrist gap rows; local physical bench, no fluid/left hand",
+  "base_reference_weight": 3.0,
+  "ik_orientation_weight": 10.0
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "stage0_no_window_follow_diagnostic_v1",
+  "pair_sha256": "729d7922303b6ddc35abc493185fe85428010d89396902cbf0f20499d79dc968",
+  "stage0_sha256": "544130c4c905e1859004ff642d919f92fa0d558bf1ae423a524b0160142b2bfc",
+  "windows": [],
+  "stage0_trace": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/test/runs/stage0/short-gap-20261127/chairbottle/stage0_trace.npz",
+  "note": "Empty-window follow diagnostic; no Stage 1 contact windows or contact-policy pass.",
+  "scope": "same-source no-contact-window route replay"
+}

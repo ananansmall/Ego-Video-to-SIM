@@ -1,0 +1,9 @@
+test_accepted_receipt_binds_sparse_trace_station_q_and_numeric_residuals (test_validate_mobile_suite_handoff.HandoffGateTests) ... ok
+test_both_never_falls_through_to_frozen_pair_after_pass_or_failure (test_validate_mobile_suite_handoff.HandoffGateTests) ... ok
+test_historical_pair_requires_and_records_explicit_regression (test_validate_mobile_suite_handoff.HandoffGateTests) ... ok
+test_stage2_pair_may_equal_stage1_when_identity_chain_matches (test_validate_mobile_suite_handoff.HandoffGateTests) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.018s
+
+OK

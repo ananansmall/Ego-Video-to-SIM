@@ -1,0 +1,201 @@
+{
+  "T_R": 300,
+  "T_H_canonical": 107,
+  "pipeline_wall_seconds": 112.02789529692382,
+  "overlay_frame_images": true,
+  "R_fps": 30.0,
+  "H_fps": 10.0,
+  "G_fps": 2.0,
+  "global_stride": 5,
+  "global_anchor_phase": 2,
+  "clip_count": 7,
+  "T_G": 21,
+  "inference_schema_version": "egofound3r.metric_inference.v1",
+  "metric_scale_valid_clips": 7,
+  "forward_seconds_total": 11.98482090421021,
+  "hand_h_root_smoothing": {
+    "enabled": false,
+    "mode": "none",
+    "applied_count": 0
+  },
+  "provenance": null,
+  "output_path": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/run/ef3r/inference_output.pt",
+  "hand_778_exported": false,
+  "overlay_marker_count": 195,
+  "root_k_source": "pred",
+  "root_z_postprocessing": {
+    "options": {
+      "smooth": true,
+      "depth_source": "none",
+      "depth_file": null,
+      "smooth_strength": 1.0,
+      "depth_strength": 1.0,
+      "max_relative_change": 0.2,
+      "visibility_threshold": 0.5
+    },
+    "applied_count": 299,
+    "depth_accepted_count": 0
+  },
+  "hand_depth_scale": {
+    "enabled": true,
+    "seconds": 0.3441405640915036,
+    "raw_to_meter_pred": [
+      0.2133258879184723,
+      0.39479535818099976,
+      0.18142583966255188,
+      0.2201870232820511,
+      0.3386077880859375,
+      0.7406216859817505,
+      0.668012797832489
+    ],
+    "raw_to_meter_fused": [
+      0.17561393976211548,
+      0.30220338702201843,
+      0.1973952353000641,
+      0.275161474943161,
+      0.36845722794532776,
+      0.4966498911380768,
+      0.40699970722198486
+    ],
+    "raw_to_meter_effective": [
+      0.17561393976211548,
+      0.30220338702201843,
+      0.1973952353000641,
+      0.275161474943161,
+      0.36845722794532776,
+      0.4966498911380768,
+      0.40699970722198486
+    ]
+  },
+  "overlap_depth_scale": {
+    "enabled": true,
+    "nodes": [
+      {
+        "factor": 0.17561394136438893,
+        "valid": true,
+        "source": "overlap_strong",
+        "component": 0,
+        "reference_chunk": 1,
+        "propagation_hops": 1,
+        "log_uncertainty": 0.1587483880163398,
+        "confidence": 0.39431436880759607,
+        "reliable": true
+      },
+      {
+        "factor": 0.30220338244762746,
+        "valid": true,
+        "source": "local_strong",
+        "component": 0,
+        "reference_chunk": 1,
+        "propagation_hops": 0,
+        "log_uncertainty": 0.10530928513120408,
+        "confidence": 0.5235023817851125,
+        "reliable": true
+      },
+      {
+        "factor": 0.19739522814132543,
+        "valid": true,
+        "source": "overlap_strong",
+        "component": 0,
+        "reference_chunk": 1,
+        "propagation_hops": 1,
+        "log_uncertainty": 0.16195223347490606,
+        "confidence": 0.3862611004189748,
+        "reliable": true
+      },
+      {
+        "factor": 0.2751614630548758,
+        "valid": true,
+        "source": "overlap_strong",
+        "component": 0,
+        "reference_chunk": 1,
+        "propagation_hops": 2,
+        "log_uncertainty": 0.2707755535848243,
+        "confidence": 0.15002194570493044,
+        "reliable": false
+      },
+      {
+        "factor": 0.36845721895066263,
+        "valid": true,
+        "source": "overlap_strong",
+        "component": 0,
+        "reference_chunk": 1,
+        "propagation_hops": 3,
+        "log_uncertainty": 0.40930973305777935,
+        "confidence": 0.022615798224223074,
+        "reliable": false
+      },
+      {
+        "factor": 0.4966498832146123,
+        "valid": true,
+        "source": "weak_hand_component",
+        "component": 1,
+        "reference_chunk": 5,
+        "propagation_hops": 0,
+        "log_uncertainty": 0.17946872429006733,
+        "confidence": 0.09885885661905108,
+        "reliable": false
+      },
+      {
+        "factor": 0.4069997123185744,
+        "valid": true,
+        "source": "weak_hand_component",
+        "component": 1,
+        "reference_chunk": 5,
+        "propagation_hops": 1,
+        "log_uncertainty": 0.21036238847238517,
+        "confidence": 0.07762005207700402,
+        "reliable": false
+      }
+    ],
+    "accepted_edges": 5,
+    "timing": {
+      "spool_write_seconds": 0.04804623033851385,
+      "resolve_seconds": 0.15240947529673576,
+      "rebuild_scene_seconds": 1.4763175081461668,
+      "spool_bytes": 18423083
+    }
+  },
+  "video_io": {
+    "decoded_frames": 300,
+    "retrieved_frames": 107,
+    "cache_hits": 46,
+    "backward_seeks": 0,
+    "peak_cached_frames": 22,
+    "peak_cached_bytes": 48660480
+  },
+  "performance": {
+    "schema_version": "egofound3r.inference_performance.v1",
+    "device": "cuda",
+    "device_name": "NVIDIA A100-SXM4-40GB",
+    "device_total_memory_bytes": 42298834944,
+    "model_dtype": "torch.bfloat16",
+    "input_r_fps": 30.0,
+    "output_r_frames": 300,
+    "unique_h_frames": 107,
+    "unique_g_frames": 21,
+    "processed_h_frames": 153,
+    "processed_g_frames": 30,
+    "forward_calls": 7,
+    "includes_first_forward": true,
+    "extra_warmup_forwards": 0,
+    "forward_seconds_total": 11.98482090421021,
+    "forward_seconds_first": 9.76968406047672,
+    "forward_seconds_mean": 1.71211727203003,
+    "forward_seconds_p50": 0.3717975113540888,
+    "forward_seconds_p95": 6.988122135028236,
+    "pipeline_wall_seconds": 112.02789529692382,
+    "end_to_end_wall_seconds": 129.1314517315477,
+    "forward_output_fps": 25.031663167750086,
+    "forward_processed_h_fps": 12.766148215552544,
+    "forward_processed_g_fps": 2.5031663167750087,
+    "pipeline_output_fps": 2.6779044558934753,
+    "end_to_end_output_fps": 2.323214027080499,
+    "end_to_end_realtime_speedup": 0.07744046756934996,
+    "forward_peak_allocated_bytes": 3984105984,
+    "forward_peak_reserved_bytes": 6859784192,
+    "forward_peak_allocated_gib": 3.7104878425598145,
+    "forward_peak_reserved_gib": 6.388671875,
+    "overlay_enabled": true
+  }
+}

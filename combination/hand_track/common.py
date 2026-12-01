@@ -61,7 +61,8 @@ from dex_retargeting.retargeting_config import RetargetingConfig
 from dex_retargeting.optimizer_utils import LPFilter
 from mano_layer import MANOLayer
 
-GALAXEA_SIM_PATH = Path("/home/an/robot_world_ws/src/GalaxeaManipSim")
+# GalaxeaManipSim: 使用本仓库内自带副本 (self-contained, 不依赖 /home/an 外部路径)
+GALAXEA_SIM_PATH = Path(__file__).resolve().parents[2] / "libs" / "GalaxeaManipSim"
 sys.path.insert(0, str(GALAXEA_SIM_PATH))
 
 R1_MESH_DIR = GALAXEA_SIM_PATH / "galaxea_sim" / "assets" / "r1" / "meshes"
@@ -128,7 +129,7 @@ def detect_hands(hawor_dir):
     """
     hawor_path = Path(hawor_dir)
     VALID_RATIO_THRESHOLD = 0.05
-    MIN_MOTION_RANGE = 0.03          # 有效帧位置 range < 3cm 视为几乎静止
+    MIN_MOTION_RANGE = 0.015         # 有效帧位置 range < 1.5cm 视为几乎静止 (支撑手移动通常 >2cm)
     ORIGIN_NOISE_RANGE = 0.05        # 均值在原点且 range < 5cm -> 原点噪声
     ORIGIN_NOISE_CENTER = 0.05       # 原点半径 5cm
     MIN_HAND_SEPARATION = 0.10       # 双手候选平均位置距离 < 10cm 时只保留更活跃的一只

@@ -1,0 +1,78 @@
+{
+  "objects": {
+    "headset_case": {
+      "mesh": "scene_assets/case_metric.obj",
+      "collision_mesh": "scene_assets/case_metric.obj",
+      "texture": "scene_assets/material_0.png",
+      "mass_kg": 0.08,
+      "mesh_sha256": "3fb7ed863fc096573874af6661cd11b8c42f286b16d723e09ee8f7912bb18878",
+      "mass_provenance": "frozen positive replay simulator setting; not a direct source measurement"
+    }
+  },
+  "supports": {
+    "table": {
+      "center": [
+        0.0016245096921920776,
+        0.16811904311180115,
+        0.7800003543027254
+      ],
+      "half_extents": [
+        0.3515849192896636,
+        0.27026107985160097
+      ],
+      "yaw": -1.4624193889981003,
+      "collision_mesh": "scene_assets/table.obj",
+      "visual_mesh": "scene_assets/table.obj"
+    },
+    "chair": {
+      "center": [
+        0.05339663475751877,
+        1.125543475151062,
+        0.5782144150547393
+      ],
+      "half_extents": [
+        0.2212755856427125,
+        0.19860539598062799
+      ],
+      "yaw": -1.382430632151863,
+      "collision_mesh": "scene_assets/chair.obj",
+      "visual_mesh": "scene_assets/chair.obj"
+    }
+  },
+  "scene_visual": "scene_assets/final_scene_world.glb",
+  "ik_initial_arm_seed_rad": [
+    -0.7931493991063968,
+    2.8076318881204125,
+    -1.250621298578971,
+    0.5659564749901602,
+    1.1922673004387423,
+    1.7428278834977604,
+    0.15707116088069584,
+    0.03491495728362903,
+    -0.02093701311632467,
+    -0.2618338786662344
+  ],
+  "base_reference_weight": 3.0,
+  "release_support_fraction": 0.5,
+  "support_label_rule": {
+    "source": "RAS case mesh bottom and projected footprint against the same RAS table/chair support map",
+    "bottom_gap_tolerance_m": 0.003,
+    "footprint_rule": "case mesh XY bounds overlap RAS support rectangle after support-yaw transform",
+    "support_ids_are_contact_candidates": true,
+    "physics_release_still_requires_measured_impulse": true
+  },
+  "provenance": {
+    "source_video": "/cto_studio/linzhengan/3d_ws/456483158.mp4",
+    "source_video_sha256": "5bbe3bc8b3b22258ec14f675699c79bd7e533ba743a17318ae9c20816ba54fc2",
+    "frozen_pair": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/456483158-mobile-grasp/scene_agile/regression-456.3DnRGB/refined/paired_targets.npz",
+    "frozen_pair_sha256": "b93d9a5a6f7adf41717d041b9d5b889aa9e720853fde1b799ef9eb1c15c109a4",
+    "old_ik_plan": "/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/456483158-mobile-grasp/scene_agile/regression-456.3DnRGB/refined_ik/ik_plan.npz",
+    "old_ik_sha256": "4e3bda2ccea1eca2605aa5a78961621d8f837285ccfa01a2e57f09e1bbd846fb",
+    "ras_scene_sha256": "00c353f75a53a3ce643f90d36be278964a733e8435d58a7e9a63de278f7501d9",
+    "case_mesh_sha256": "3fb7ed863fc096573874af6661cd11b8c42f286b16d723e09ee8f7912bb18878",
+    "case_mesh_scale_already_baked": true,
+    "timeline": "source frames 0..299 at 30fps, original playback speed 1.0",
+    "base_xy_conversion": "old plan base-relative XY plus default R1_BASE_P XY to shared-schema world XY",
+    "base_yaw_conversion": "keep old base-relative yaw; runner adds default R1_BASE_Q yaw internally, then unwrap"
+  }
+}

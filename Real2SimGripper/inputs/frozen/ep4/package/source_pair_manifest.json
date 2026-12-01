@@ -1,0 +1,17 @@
+{
+  "pick_source_anchor": 545,
+  "grasp_center_offset_neck_m": 0.05121040470898151,
+  "measured_neck_span_m": 0.031818718649446964,
+  "grip_close_joint_target_m": 0.012909359324723483,
+  "pick_relative_mask_distance": 0.11007065487102886,
+  "pick_source_hand_pinch_m": 0.05055989000473062,
+  "independently_observed_release_source_frame": 825,
+  "release_anchor_iou": 0.8442928039702233,
+  "source_lo_hi": [
+    531,
+    840
+  ],
+  "scope": "source-derived endpoint poses and observed right wrist; inferred in-hand object and wrist gap rows; local physical bench, no fluid/left hand",
+  "source_wrist_gaps": "linear/SO3 interpolation over source right-wrist data; inferred rows kept separately",
+  "physics": "dynamic flask with calibrated support; R1 is driven by plan, never attach or set dynamic actor pose after spawn"
+}
