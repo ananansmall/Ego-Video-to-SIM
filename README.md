@@ -4,11 +4,11 @@
 
 ## Real2SimGripper 源码下载
 
-[下载最新版源码 ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-latest.zip) · [浏览源码](vendor/Real2SimGripper/) · [发布内容与已知问题](vendor/Real2SimGripper/SOURCE_RELEASE.md)
+最新源码与安装说明维护在 [发布分支](https://github.com/ananansmall/Ego-Video-to-SIM/tree/release/real2sim-pipeline-20261202)。该分支包含 Real2SimGripper、项目使用的 RAS 和 RoboTwin 代码。
 
-当前公开版包含视频入口、连续物理回放、轨迹误差报告和五样本回归工具。ZIP 解压后直接得到 Real2SimGripper 目录。运行仿真所需的环境、模型和输入包见[使用说明](vendor/Real2SimGripper/README.md)，文件来源与替换见[快照清单](vendor/Real2SimGripper/SOURCE_EXPORT.json)。
+[下载最新版源码 ZIP](https://github.com/ananansmall/Ego-Video-to-SIM/archive/refs/heads/release/real2sim-pipeline-20261202.zip) · [浏览 Real2SimGripper 源码](https://github.com/ananansmall/Ego-Video-to-SIM/tree/release/real2sim-pipeline-20261202/Real2SimGripper) · [新服务器安装指南](https://github.com/ananansmall/Ego-Video-to-SIM/blob/release/real2sim-pipeline-20261202/Real2SimGripper/docs/INSTALL.md)
 
-[历史版本 50ee6bf ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-50ee6bf.zip)
+[历史版本 50ee6bf ZIP](https://raw.githubusercontent.com/ananansmall/Ego-Video-to-SIM/main/downloads/Real2SimGripper-50ee6bf.zip) · [历史源码快照](vendor/Real2SimGripper/)
 
 ## 快速开始
 
