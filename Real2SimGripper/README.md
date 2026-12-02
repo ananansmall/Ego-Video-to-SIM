@@ -11,7 +11,7 @@
 下面的桌面例子使用仓内冻结 IK 与重建资产，重新执行 SAPIEN 物理步进。先准备 Python 3.10 的项目依赖和能运行 SAPIEN 的 Linux 机器。先按 [新服务器安装指南](docs/INSTALL.md) 安装环境。新运行的结果以其输出 verdict 为准。
 
 ```bash
-git clone git@github.com:ananansmall/Real2SimGripper.git
+git clone https://github.com/ananansmall/Real2SimGripper.git
 cd Real2SimGripper
 export PYTHON="$(command -v python)"
 bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim
@@ -30,7 +30,7 @@ bash examples/tabletop/7/run_frozen_replay.sh
 在服务器 Bash 中执行。第一条检查清单和输入哈希，第二条串行运行运动学预检并依据批准证据决定能否进入下游。需要已安装的 R1 与 Pink 环境。
 
 ~~~bash
-cd /path/to/Ego-Video-to-SIM/Real2SimGripper
+# 在 Real2SimGripper 项目根目录执行
 bash pipeline/run_mobile_suite.sh check
 bash pipeline/run_mobile_suite.sh both 1
 ~~~
@@ -151,3 +151,5 @@ legacy 表示历史实现或旧调用方式。scripts/legacy_examples/ 中保留
 [目录归属](docs/workflow/repository_layout.md) · [完整管线与三路交接](docs/workflow/agent_handoffs.md) · [历史成功范围](docs/success/README.md) · [变更日志](docs/archive/CHANGE_LOG.md)
 
 移动仿真的相机验收、默认冻结路线与主动相机 IK 的对照命令见 [Agent 3 使用说明](docs/agent3/agent3_README.md#相机与全身-ik-怎么一起验)。运行输出中的 `camera_follow.mp4` 可在相同源帧对照原片、仿真场景和机器人头部视野。
+
+完整父仓集成和额外的 RoboTwin 实验脚本见 [Ego-Video-to-SIM 发布分支](https://github.com/ananansmall/Ego-Video-to-SIM/tree/release/real2sim-pipeline-20261202)。

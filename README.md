@@ -8,7 +8,7 @@
 
 [下载本分支 ZIP](https://github.com/ananansmall/Ego-Video-to-SIM/archive/refs/heads/release/real2sim-pipeline-20261202.zip) · [运行入口和示例](Real2SimGripper/README.md) · [数据与权重恢复](Real2SimGripper/docs/plan/RESTORE_README.md)
 
-本分支收录独立仓完整发布树 `2240f2f`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
+本分支收录独立仓完整发布树 `86498a7`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
 
 [RoboTwin 实验扩展及恢复命令](integrations/RoboTwin/README.md)收录独立工作树新增的六个脚本和一份配置。
 
@@ -96,6 +96,6 @@ setup_sys_path()  # 自动配置 sys.path
 
 ## 发布分支说明
 
-`release/real2sim-pipeline-20261202` 保存 Ego-Video-to-SIM 的项目改动，以及完整的 `Real2SimGripper/` 源码树。移动操作实际使用的 RAS、RoboTwin 环境代码和三个 Agent 的管线均位于该目录。独立 RoboTwin 实验脚本见 `integrations/RoboTwin/`。该分支保留独立仓库版本 `2240f2f`，与父仓 `main` 分开维护。
+`release/real2sim-pipeline-20261202` 保存 Ego-Video-to-SIM 的项目改动，以及完整的 `Real2SimGripper/` 源码树。移动操作实际使用的 RAS、RoboTwin 环境代码和三个 Agent 的管线均位于该目录。独立 RoboTwin 实验脚本见 `integrations/RoboTwin/`。该分支保留独立仓库版本 `86498a7`。本次发布将父仓 `main` 和发布分支同步到同一提交。
 
 在新服务器上使用本分支时，请从 [Real2SimGripper 新服务器安装指南](Real2SimGripper/docs/INSTALL.md) 开始，按需安装环境和下载模型权重，并按输入说明准备数据。顶层 HaWoR 和 ReplicateAnyScene 子模块用于父仓历史流程。

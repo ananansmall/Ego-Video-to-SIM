@@ -5,8 +5,8 @@
 ## 取得代码和输入
 
 ```bash
-git clone --branch release/real2sim-pipeline-20261202 --single-branch https://github.com/ananansmall/Ego-Video-to-SIM.git
-cd Ego-Video-to-SIM/Real2SimGripper
+git clone https://github.com/ananansmall/Real2SimGripper.git
+cd Real2SimGripper
 ```
 
 本分支收录 R1 代码、修改版 RAS 和项目使用的 RoboTwin 代码。权重、Python 环境和 ep4 原片需另行准备。恢复 ZIP 中的 ep4 原片放入 `inputs/frozen/ep4/file-003.mp4`。各输入与校验信息见 [输入说明](../inputs/README.md)。Linux 文件系统上解包，确保软链接可用。
