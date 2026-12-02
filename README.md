@@ -93,3 +93,9 @@ setup_sys_path()  # 自动配置 sys.path
 | `ModuleNotFoundError: dex_retargeting` | `git submodule update --init --recursive` |
 | `ModuleNotFoundError: relaxed_ik_solver` | 检查 `libs/galaxea_sim/` 是否存在 |
 | 硬编码路径错误 | 已统一改为相对路径，通过 `path_config.py` 管理 |
+
+## 发布分支说明
+
+`release/real2sim-pipeline-20261202` 保存 Ego-Video-to-SIM 的项目改动，以及完整的 `Real2SimGripper/` 源码树。移动操作实际使用的 RAS、RoboTwin 环境代码和三个 Agent 的管线均位于该目录。独立 RoboTwin 实验脚本见 `integrations/RoboTwin/`。该分支保留独立仓库版本 `2240f2f`，与父仓 `main` 分开维护。
+
+在新服务器上使用本分支时，请从 [Real2SimGripper 新服务器安装指南](Real2SimGripper/docs/INSTALL.md) 开始，按需安装环境和下载模型权重，并按输入说明准备数据。顶层 HaWoR 和 ReplicateAnyScene 子模块用于父仓历史流程。
