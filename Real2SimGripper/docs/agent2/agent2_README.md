@@ -1,5 +1,7 @@
 # Agent 2 README · 双手与接触
 
+[Agent 2 双手、接触与 HOI 后端](hand_hoi_setup.md)
+
 **输入**：同一段源视频。ViDiHand2 提供双手 3D，EgoFound3R 提供接触候选。注册到 R1 世界时另需 Agent 1 的同源相机和坐标变换。
 
 在 dgx56 原仓根目录，复用已保存的 HOT3D 002088 短片和本机环境：

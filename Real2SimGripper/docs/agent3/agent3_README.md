@@ -1,8 +1,10 @@
 # Agent 3 README · Stage 0/1/2
 
+[Agent 3 新 pair 与物理回放](r1_replay_setup.md)
+
 **输入**：同源视频、冻结 Stage 0 轨迹、含 paired_targets.npz 与 geometry.json 的执行包。重新生成 Stage 1 时另需原始重定向包和已确认的接触窗。
 
-在 dgx56 原仓根目录执行：
+在项目根目录执行：
 
 [从项目根目录运行](../../README.md)。
 

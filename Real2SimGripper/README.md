@@ -1,5 +1,7 @@
 # Real2SimGripper
 
+[Agent 1 场景配置与调用](docs/agent1/scene_setup.md) · [Agent 2 双手、接触与 HOI 后端](docs/agent2/hand_hoi_setup.md) · [Agent 3 新 pair 与物理回放](docs/agent3/r1_replay_setup.md)
+
 [从 GitHub 或网盘恢复完整项目](docs/plan/RESTORE_README.md)
 
 源码目录即 Real2SimGripper/。获取和恢复说明见[发布内容与归档](SOURCE_RELEASE.md)。
