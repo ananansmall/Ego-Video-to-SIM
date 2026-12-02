@@ -2,18 +2,18 @@
 
 [从 GitHub 或网盘恢复完整项目](docs/plan/RESTORE_README.md)
 
-桌面可运行项目位于 Real2SimGripper/，历史分卷备份位于同级的 Real2SimGripper-archive/。获取和恢复说明见[发布内容与归档](SOURCE_RELEASE.md)。
+源码目录即 Real2SimGripper/。获取和恢复说明见[发布内容与归档](SOURCE_RELEASE.md)。
 
 ## 从干净的 Linux 克隆运行
 
 [整个项目的阶段验收和后续计划](docs/plan/阶段验收与后续计划.md) · [十页思维导图 PDF](docs/plan/maps/pipeline-mindmaps.pdf) · [主管线图](docs/plan/maps/pipeline-handoff-map.png) · [桌面 7 原始成功关键帧](examples/tabletop/7/keyframes.png)。
 
-下面的桌面例子使用仓内冻结 IK 与重建资产，重新执行 SAPIEN 物理步进。先准备 Python 3.10 的项目依赖和能运行 SAPIEN 的 Linux 机器。dgx59 已安装对应环境。新运行的结果以其输出 verdict 为准。
+下面的桌面例子使用仓内冻结 IK 与重建资产，重新执行 SAPIEN 物理步进。先准备 Python 3.10 的项目依赖和能运行 SAPIEN 的 Linux 机器。先按 [新服务器安装指南](docs/INSTALL.md) 安装环境。新运行的结果以其输出 verdict 为准。
 
 ```bash
 git clone git@github.com:ananansmall/Real2SimGripper.git
 cd Real2SimGripper
-export PYTHON="$HOME/miniconda3/envs/embodiedgen/bin/python"
+export PYTHON="$(command -v python)"
 bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim
 bash examples/tabletop/7/run_frozen_replay.sh
 ```
@@ -25,12 +25,12 @@ bash examples/tabletop/7/run_frozen_replay.sh
 
 从服务器项目根目录运行。看代表视频用 [examples](examples/README.md)，查每次运行用 [outputs](outputs/README.md)。
 
-## 在 dgx56 运行五个冻结样本
+## 运行五个冻结样本
 
 在服务器 Bash 中执行。第一条检查清单和输入哈希，第二条串行运行运动学预检并依据批准证据决定能否进入下游。需要已安装的 R1 与 Pink 环境。
 
 ~~~bash
-cd /cto_studio/linzhengan/3d_ws/Real2SimGripper
+cd /path/to/Ego-Video-to-SIM/Real2SimGripper
 bash pipeline/run_mobile_suite.sh check
 bash pipeline/run_mobile_suite.sh both 1
 ~~~
@@ -45,7 +45,7 @@ bash pipeline/run_mobile_suite.sh both 1
 
 ~~~bash
 source pipeline/portable_env.sh
-R1_PY="$HOME/miniconda3/envs/embodiedgen/bin/python"
+R1_PY="$(command -v python)"
 mkdir -p outputs/experiments
 BATCH=$(mktemp -d "$PWD/outputs/experiments/stage1.XXXXXXXX")
 RUN="$BATCH/hot3d-002078"
@@ -66,11 +66,11 @@ RUN="$BATCH/hot3d-002078"
 
 ## 桌面与 Agent 指导实验
 
-在 dgx56 原仓根目录使用同一桌面任务。每次调用在 outputs/ 下创建独立的 episode 目录；需要指定目录时设置 R1_OUTPUT_DIR。inputs/tabletop/7/ 保存 GLB、MANO、原片、相机和已经烘好的渲染/碰撞资产。
+在项目根目录运行桌面任务。每次调用在 outputs/ 下创建独立的 episode 目录；需要指定目录时设置 R1_OUTPUT_DIR。inputs/tabletop/7/ 保存 GLB、MANO、原片、相机和已经烘好的渲染/碰撞资产。
 
 ~~~bash
 source pipeline/portable_env.sh
-PY=/home/linzhengan/miniconda3/envs/embodiedgen/bin/python
+PY="$(command -v python)"
 "$PY" pipeline/tabletop/pipeline.py configs/tabletop/duck_to_plate.json
 "$PY" pipeline/vlm/agentic_agent.py --task configs/tabletop/duck_to_plate.json --budget 2
 ~~~
@@ -82,7 +82,7 @@ PY=/home/linzhengan/miniconda3/envs/embodiedgen/bin/python
 
 ~~~bash
 source pipeline/portable_env.sh
-export RAS_PY=/home/linzhengan/miniconda3/envs/embodiedgen/bin/python
+export RAS_PY="$(command -v python)"
 export RAS_MAX_FRAMES=8 RAS_CATEGORIES="$PWD/inputs/agent1/456_scene_categories.json"
 RUN=$(mktemp -d "$PWD/outputs/scene.XXXXXXXX")
 "$RAS_PY" pipeline/video_to_r1.py --video inputs/frozen/456/456483158.mp4 --out "$RUN" --stages ras_map ras_mainv3
@@ -92,8 +92,8 @@ RUN=$(mktemp -d "$PWD/outputs/scene.XXXXXXXX")
 
 ~~~bash
 source pipeline/portable_env.sh
-export EF3R_PY=/home/linzhengan/miniconda3/envs/vggt-omega/bin/python
-export VIDIHAND2_PY=/cto_studio/linzhengan/home/miniconda3/envs/vidihand/bin/python
+export EF3R_PY="$(conda run -n egofound3r which python)"
+export VIDIHAND2_PY="$(conda run -n vidihand2 which python)"
 RUN=$(mktemp -d "$PWD/outputs/hand.XXXXXXXX")
 "$EF3R_PY" pipeline/video_to_r1.py --video inputs/agent2/hot3d-002088/hot3d-48f.mp4 --out "$RUN" --stages ef3r vidihand2
 ~~~
