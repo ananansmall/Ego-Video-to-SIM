@@ -159,3 +159,7 @@ source 与 reference 共用物理试抬；新增任务目标到下发 FK 的分�
 - README、docs/INSTALL.md 与 docs/agent3/SINGLE_GPU.md 按任务区分系统 Python、R1 和按需启动的 Pink，给出命令、代码入口、证据与实测边界。
 - pipeline/run_mobile_suite.sh 的 check 默认选择 python3；pipeline/validate_mobile_suite.py 仅在读取运动学批准轨迹时导入 NumPy。执行与验收标准沿用原实现。
 - 验证：禁用 site-packages 核对随仓四条，完整清单定位 ep4 缺片；4 项交接测试通过。同一 R1 环境完成桌面 7 真实回放和 HOT3D 单窗合并，数值见安装手册。
+
+## 2026-12-02 · 当前执行计划与历史基线
+
+- docs/plan/README.md 汇总当前优先级、三个 Agent 的交接、五条样本的下一步与交付要求。项目首页链接到主计划。既有计划、报告、恢复说明和验证材料保留原路径与内容。
