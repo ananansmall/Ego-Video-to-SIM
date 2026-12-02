@@ -1,47 +1,59 @@
 # Real2SimGripper
 
-[Agent 1 场景配置与调用](docs/agent1/scene_setup.md) · [Agent 2 双手、接触与 HOI 后端](docs/agent2/hand_hoi_setup.md) · [Agent 3 新 pair 与物理回放](docs/agent3/r1_replay_setup.md)
+把第一人称视频中的手、物体和相机轨迹映射到 R1，在物理仿真中检查机器人能否夹起、搬运、承重后开爪并放稳。首次部署从仓内的桌面 7 开始；它已有场景和 IK，可以先验证本机的物理执行与渲染环境，再运行移动管线。
 
-[从 GitHub 或网盘恢复完整项目](docs/plan/RESTORE_README.md)
+## 第一次使用，按这个顺序走
 
-源码目录即 Real2SimGripper/。获取和恢复说明见[发布内容与归档](SOURCE_RELEASE.md)。
+| 顺序 | 操作 | 看见什么才继续 |
+|---|---|---|
+| 1 · 取得代码 | 单独使用可克隆本仓。已有 Ego-Video-to-SIM 时，进入其中的 `Real2SimGripper/` 即可。下面所有命令从含 `pipeline/` 和 `inputs/` 的项目根目录执行。 | `test -f pipeline/video_to_r1.py` 成功。 |
+| 2 · 配置机器 | 单张 RTX A6000 按[单卡手册第 1、2 节](docs/agent3/SINGLE_GPU.md)安装驱动依赖、R1 与 Pink，并在当前 Bash 中导出解释器和输出目录。通用 Linux 安装见[安装说明](docs/INSTALL.md)。 | Vulkan 能枚举 NVIDIA 设备；两个 Python 的导入检查通过。 |
+| 3 · 跑第一条物理 | 运行下节桌面 7。随仓提供冻结场景、IK 和输入哈希。 | 本次生成的 trace、逐帧表和 verdict 可读。用 verdict 单独判断抓放质量。 |
+| 4 · 验移动执行 | 恢复 ep4 原片后，按下文运行五样本 `check`。先选 `physics 1` 复核冻结包；要验新交互用 `both 1`。单卡每次只跑一个样本。 | 输入核验显示 5 条；在新批次的 results.json 逐条查看执行状态。 |
+| 5 · 接自己的原片 | 按下表走三个 Agent，保存同一原片、源帧、手侧、物体 ID 和尺度。新片还需同源样本配置、原始重定向包及经确认的接触窗。 | 本片配准通过，新 pair 与实际加载哈希对应后，才用物理结果评估本片。 |
 
-**单张 RTX A6000 用户**可从[单卡安装、冻结回放与显存记录](docs/agent3/SINGLE_GPU.md)开始。在 Ego-Video-to-SIM 中先进入 `Real2SimGripper/`，其余命令相同。
+## 按工作内容找文档
+
+| 你要做什么 | 从哪里开始 | 应该交付什么 |
+|---|---|---|
+| 准备场景和实物 | [Agent 1 场景与相机](docs/agent1/scene_setup.md) | 同片场景、相机和坐标变换，交给手部配准与物理执行 |
+| 从手到局部交互 | [Agent 2 双手与 HOI](docs/agent2/hand_hoi_setup.md) | ViDiHand2 双手观测、EgoFound3R 接触候选、注册结果、经确认窗口及原生优化结果 |
+| 让 R1 跟随并抓放 | [Agent 3 新 pair 与物理回放](docs/agent3/r1_replay_setup.md) | 同源目标、预检、执行包，以及双指接触、离台、承重开爪和撤腕的实测记录 |
+| 判断本轮成果或接手下一轮 | [阶段验收与后续计划](docs/plan/阶段验收与后续计划.md) · [本次输出怎么读](outputs/README.md) | 区分历史结果、冻结回放、新轨迹；逐样本记录通过、失败或首个阻塞 |
+| 看全貌或恢复历史资料 | [思维导图 PDF](docs/plan/maps/pipeline-mindmaps.pdf) · [恢复说明](docs/plan/RESTORE_README.md) · [发布范围](SOURCE_RELEASE.md) | 对应版本的源码、输入和归档；大文件按恢复清单准备 |
 
 ## 从干净的 Linux 克隆运行
 
-[整个项目的阶段验收和后续计划](docs/plan/阶段验收与后续计划.md) · [十页思维导图 PDF](docs/plan/maps/pipeline-mindmaps.pdf) · [主管线图](docs/plan/maps/pipeline-handoff-map.png) · [桌面 7 原始成功关键帧](examples/tabletop/7/keyframes.png)。
+如果已下载父仓并进入其中的 Real2SimGripper 目录，直接从环境安装开始。单独下载项目使用：
 
-下面的桌面例子使用仓内冻结 IK 与重建资产，重新执行 SAPIEN 物理步进。先准备 Python 3.10 的项目依赖和能运行 SAPIEN 的 Linux 机器。先按 [新服务器安装指南](docs/INSTALL.md) 安装环境。新运行的结果以其输出 verdict 为准。
-
-```bash
+~~~bash
 git clone https://github.com/ananansmall/Real2SimGripper.git
 cd Real2SimGripper
-export PYTHON="$(command -v python)"
-bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim
-bash examples/tabletop/7/run_frozen_replay.sh
-```
+~~~
 
-[原历史判定](examples/tabletop/7/verdict.json) · [逐帧数据](examples/tabletop/7/physics_frames.csv) · [仿真和原片](examples/tabletop/7/source_and_sim.mp4)。GitHub 自带 456、Chairbottle、HOT3D、HOI4D 的运行输入，以及 ep4 的轨迹和资产。五样本一起运行时，按输入清单恢复已授权的 ep4 原片即可。每项输入、外部文件哈希与数据许可见 [inputs/README.md](inputs/README.md)。只复核已有包的动力学可执行 `bash pipeline/run_mobile_suite.sh physics 1`。新目标从 `both` 进入，遇到未批准的接触窗、站位或关节轨迹会记录阻塞。更多环境说明见 [dependencies](pipeline/dependencies/README.md)。
+完成上表第 2 步后，在同一 Bash 会话运行：
 
+~~~bash
+sha256sum -c examples/tabletop/7/FROZEN_INPUTS.sha256 &&
+bash examples/tabletop/7/run_frozen_replay.sh &&
+"$R1_PY" -m json.tool examples/tabletop/7/portable-rerun/verdict.json
+~~~
 
-给负责测试和交接的 Agent：[实验怎么设计、哪些产物能进入下一阶段](docs/workflow/agent_review.md)。
-
-从服务器项目根目录运行。看代表视频用 [examples](examples/README.md)，查每次运行用 [outputs](outputs/README.md)。
+随仓的[历史原片与仿真视频](examples/tabletop/7/source_and_sim.mp4)可先打开看动作。本次运行的数据写入 `examples/tabletop/7/portable-rerun/`。重点看 `frames`、`physics_substeps`、`first_lift_with_bilateral_source_frame`、`measured_open_source_frame`、`final_15_frame_drift_mm` 和 `training_data_pass`。留存的独立复跑执行了 113 帧、941 个物理子步，完成了夹起、离台和开爪；末段漂移 3.801 mm，因此该次训练判定为 false。[复跑判定](docs/plan/validation/tabletop7-fresh-verdict.json) · [历史短窗判定](examples/tabletop/7/verdict.json)
 
 ## 运行五个冻结样本
 
-在服务器 Bash 中执行。第一条检查清单和输入哈希，第二条串行运行运动学预检并依据批准证据决定能否进入下游。需要已安装的 R1 与 Pink 环境。
+沿用单卡手册中的 R1_PY、PINK_PYTHON 和 R1_RUN_ROOT。GitHub 包含四条原片和五条的冻结计算输入；第五条 ep4 需按[输入清单](inputs/README.md)恢复并核验。先检查文件，再选择一种运行方式。
 
 ~~~bash
-# 在 Real2SimGripper 项目根目录执行
 bash pipeline/run_mobile_suite.sh check
-bash pipeline/run_mobile_suite.sh both 1
 ~~~
 
-终端会打印本次输出目录，默认在 outputs/regression/five.*。每个样本的 preflight/ 保存运动学结果，execution/physics/ 保存物理 trace、verdict 和视频，execution/report/ 保存逐帧误差。可单独使用 preflight 或 physics 替代 both。退出码表示程序执行状态，物体是否抓起、搬运和放稳需看 verdict 和 trace。[五样本冻结输入配置](configs/mobile/mobile_suite.json) · [批跑实现](pipeline/validate_mobile_suite.py)
+- **复核已保存的执行包**：运行 `bash pipeline/run_mobile_suite.sh physics 1`。允许直接评估接触、离台和落座。
+- **验证修改后生成的新轨迹**：运行 `bash pipeline/run_mobile_suite.sh both 1`。先做运动学预检，批准后合并 Stage 1，再验证新 pair 和执行初值；若受阻，从本次 results.json 的 promotion_blockers 查原因。
+- **只排查运动学**：运行 `bash pipeline/run_mobile_suite.sh preflight 1`。此时红线来自 FK；进入物理回放后才有实际机器人回读。
 
-五条冻结回归使用已有 pair。标注、推断和代理支撑的逐样本区别，以及独立测试 Agent 3 的顺序，见[移动管线与验收](docs/workflow/mobile/README.md)。
+终端打印本批次目录。视频、逐帧表与物理判定的阅读顺序见[输出说明](outputs/README.md)。[冻结配置](configs/mobile/mobile_suite.json) · [执行代码](pipeline/validate_mobile_suite.py)
 
 ## 用同一条真实接触窗复现 HOT3D Stage 1
 
@@ -49,7 +61,8 @@ bash pipeline/run_mobile_suite.sh both 1
 
 ~~~bash
 source pipeline/portable_env.sh
-R1_PY="$(command -v python)"
+export R1_PY="$(conda run -n r1-physics which python)"
+export PINK_PYTHON="$(conda run -n pink which python)"
 mkdir -p outputs/experiments
 BATCH=$(mktemp -d "$PWD/outputs/experiments/stage1.XXXXXXXX")
 RUN="$BATCH/hot3d-002078"
@@ -152,7 +165,7 @@ Real2SimGripper/
 
 legacy 表示历史实现或旧调用方式。scripts/legacy_examples/ 中保留旧 EF3R、批处理和导出工具；test/legacy_mocap/ 用于复现旧 mocap 检查。复查这些实验时，使用原报告中的命令。archive/ 保存历史输入、失败记录和旧报告。正式运行从上面的公共入口开始。
 
-[目录归属](docs/workflow/repository_layout.md) · [完整管线与三路交接](docs/workflow/agent_handoffs.md) · [历史成功范围](docs/success/README.md) · [变更日志](docs/archive/CHANGE_LOG.md)
+[目录归属](docs/workflow/repository_layout.md) · [完整管线与三路交接](docs/workflow/agent_handoffs.md) · [历史成功范围](docs/success/README.md) · [变更日志](CHANGE_LOG.md)
 
 移动仿真的相机验收、默认冻结路线与主动相机 IK 的对照命令见 [Agent 3 使用说明](docs/agent3/agent3_README.md#相机与全身-ik-怎么一起验)。运行输出中的 `camera_follow.mp4` 可在相同源帧对照原片、仿真场景和机器人头部视野。
 

@@ -39,16 +39,10 @@ Verify them from the repository root with:
 sha256sum -c examples/tabletop/7/FROZEN_INPUTS.sha256
 ~~~
 
-Then run:
+After completing the [single-GPU environment setup](../../../docs/agent3/SINGLE_GPU.md), run from the project root in the same Bash session. The launcher reads PYTHON; use the explicitly configured R1 interpreter.
 
 ~~~bash
-PYTHON=/path/to/python3.10 bash examples/tabletop/7/run_frozen_replay.sh
-~~~
-
-Use Python 3.10 with numpy, scipy, imageio, and SAPIEN, plus the repository R1 URDF and meshes under third_party/GalaxeaManipSim. For the local dgx59 run:
-
-~~~bash
-PYTHON=/home/linzhengan/miniconda3/envs/embodiedgen/bin/python bash examples/tabletop/7/run_frozen_replay.sh
+PYTHON="${R1_PY:?complete the R1 environment setup first}" bash examples/tabletop/7/run_frozen_replay.sh
 ~~~
 
 The output is written to examples/tabletop/7/portable-rerun/. It contains a fresh exec_trace.npz, per-frame CSV, and verdict.json.

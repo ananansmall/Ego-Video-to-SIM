@@ -10,7 +10,7 @@
 | frozen/ | 五个样本的几何、执行 pair 和 Stage 0 轨迹，四条随仓原片 |
 | tabletop/7/、vlm/ | 桌面物理回放与 Agent 搜索的冻结输入 |
 
-完整项目的 inputs 在 dgx59 和桌面上。GitHub 另需补的一项为 EgoExplore ep4 原片 inputs/frozen/ep4/file-003.mp4，215,312,207 字节。可从原有项目 inputs/frozen/ep4/ 复制到克隆内同名位置，再按下面的 SHA-256 校验。各输入的字节数、哈希和发布状态见 [发布清单](release.tsv)。
+五样本还需从已授权的数据源或恢复分卷取得 EgoExplore ep4 原片（215,312,207 字节），放到 `inputs/frozen/ep4/file-003.mp4` 后执行下列校验。各输入的字节数、哈希和发布状态见 [发布清单](release.tsv)。
 
 ```bash
 echo 'ec3829d7ef36a16ec157c8d011665d68aa8bf480678e8f53c630d2d3950dcae2  inputs/frozen/ep4/file-003.mp4' | sha256sum -c -
