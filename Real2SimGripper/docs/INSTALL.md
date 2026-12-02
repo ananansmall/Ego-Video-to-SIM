@@ -2,6 +2,8 @@
 
 本说明针对 Linux、NVIDIA GPU 和支持 Vulkan 的驱动。所有相对路径以 Real2SimGripper 项目根目录为准。需要能够访问 Conda、PyPI、GitHub 和所需模型的发布地址。不同 CUDA 和驱动组合须按相应上游的安装文档选择。
 
+单张 RTX A6000 可直接按[单卡安装与串行回放](agent3/SINGLE_GPU.md)完成 R1 和 Pink 配置。
+
 ## 取得代码和输入
 
 ```bash

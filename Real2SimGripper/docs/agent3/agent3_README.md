@@ -22,7 +22,7 @@ check 核对五组输入，both 串行做 Stage 0 运动学预检，并用冻结
 在项目根目录按根 README 的 HOT3D 示例设置 RUN、R1_PY，先执行 merge_pair。后续命令传入相同的源视频、Stage 0、原包、窗口和事件文件，共用同一输出目录。
 
 ~~~bash
-export PINK_PYTHON="$HOME/miniconda3/envs/retargeting/bin/python"
+export PINK_PYTHON="$(conda run -n pink which python)"
 "$R1_PY" pipeline/video_to_r1.py \
   --video inputs/frozen/hot3d/hot3d_002078_214camera.mp4 \
   --handoff-stage0 inputs/frozen/hot3d/stage0_trace.npz \
@@ -41,7 +41,9 @@ execution_events.json 登记原片哈希、物体 ID、抓放各自的源帧和�
 
 ```bash
 source pipeline/portable_env.sh
-R1_PY="${R1_PY:-$HOME/miniconda3/envs/embodiedgen/bin/python}"
+export R1_PY="$(conda run -n r1-physics which python)"
+export PINK_PYTHON="$(conda run -n pink which python)"
+mkdir -p outputs/experiments
 MANIFEST="${MANIFEST:-configs/mobile/mobile_suite.json}"
 RUN=$(mktemp -d outputs/experiments/camera-review.XXXXXXXX)
 # MANIFEST 可用 configs/mobile/mobile_suite.json，也可用同一格式筛选样本。

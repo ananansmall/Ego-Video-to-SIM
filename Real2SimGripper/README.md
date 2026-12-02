@@ -6,6 +6,8 @@
 
 源码目录即 Real2SimGripper/。获取和恢复说明见[发布内容与归档](SOURCE_RELEASE.md)。
 
+**单张 RTX A6000 用户**可从[单卡安装、冻结回放与显存记录](docs/agent3/SINGLE_GPU.md)开始。在 Ego-Video-to-SIM 中先进入 `Real2SimGripper/`，其余命令相同。
+
 ## 从干净的 Linux 克隆运行
 
 [整个项目的阶段验收和后续计划](docs/plan/阶段验收与后续计划.md) · [十页思维导图 PDF](docs/plan/maps/pipeline-mindmaps.pdf) · [主管线图](docs/plan/maps/pipeline-handoff-map.png) · [桌面 7 原始成功关键帧](examples/tabletop/7/keyframes.png)。
@@ -20,7 +22,7 @@ bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim
 bash examples/tabletop/7/run_frozen_replay.sh
 ```
 
-[原历史判定](examples/tabletop/7/verdict.json) · [逐帧数据](examples/tabletop/7/physics_frames.csv) · [仿真和原片](examples/tabletop/7/source_and_sim.mp4)。GitHub 自带 456、Chairbottle、HOT3D、HOI4D 的运行输入，以及 ep4 的轨迹和资产。五样本一起运行时，从桌面或服务器补入 ep4 原片即可。每项输入、外部文件哈希与数据许可见 [inputs/README.md](inputs/README.md)。只复核已有包的动力学可执行 `bash pipeline/run_mobile_suite.sh physics 1`。新目标从 `both` 进入，遇到未批准的接触窗、站位或关节轨迹会记录阻塞。更多环境说明见 [dependencies](pipeline/dependencies/README.md)。
+[原历史判定](examples/tabletop/7/verdict.json) · [逐帧数据](examples/tabletop/7/physics_frames.csv) · [仿真和原片](examples/tabletop/7/source_and_sim.mp4)。GitHub 自带 456、Chairbottle、HOT3D、HOI4D 的运行输入，以及 ep4 的轨迹和资产。五样本一起运行时，按输入清单恢复已授权的 ep4 原片即可。每项输入、外部文件哈希与数据许可见 [inputs/README.md](inputs/README.md)。只复核已有包的动力学可执行 `bash pipeline/run_mobile_suite.sh physics 1`。新目标从 `both` 进入，遇到未批准的接触窗、站位或关节轨迹会记录阻塞。更多环境说明见 [dependencies](pipeline/dependencies/README.md)。
 
 
 给负责测试和交接的 Agent：[实验怎么设计、哪些产物能进入下一阶段](docs/workflow/agent_review.md)。
