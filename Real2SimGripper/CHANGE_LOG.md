@@ -153,3 +153,9 @@ source 与 reference 共用物理试抬；新增任务目标到下发 FK 的分�
 - docs/plan/阶段验收与后续计划.md 区分部署、冻结基线、新目标、原片配准和完整移动抓放，链接真实阻塞。
 - 更新 outputs/README.md、inputs/README.md 和桌面 7 的使用说明，使用仓内相对路径及当次产物。
 - Agent 3 使用说明纠正 both 与 physics 的区别。入口检查覆盖桌面 7 的 9 项冻结输入与五样本命令；公开源树缺少单独恢复的 ep4 原片时，五样本 check 如预期中止。
+
+## 2026-12-02 · 最少环境快速测试
+
+- README、docs/INSTALL.md 与 docs/agent3/SINGLE_GPU.md 按任务区分系统 Python、R1 和按需启动的 Pink，给出命令、代码入口、证据与实测边界。
+- pipeline/run_mobile_suite.sh 的 check 默认选择 python3；pipeline/validate_mobile_suite.py 仅在读取运动学批准轨迹时导入 NumPy。执行与验收标准沿用原实现。
+- 验证：禁用 site-packages 核对随仓四条，完整清单定位 ep4 缺片；4 项交接测试通过。同一 R1 环境完成桌面 7 真实回放和 HOT3D 单窗合并，数值见安装手册。

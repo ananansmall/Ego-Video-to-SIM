@@ -14,8 +14,6 @@ import shlex
 import subprocess
 import sys
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -165,6 +163,8 @@ def promotion_blockers(spec, case, stage0, video, package, registered, args, pre
                     blockers.append("Stage0.0 base or joint track contains non-finite values")
                 if any(b <= a for a, b in zip(frames, frames[1:])):
                     blockers.append("Stage0.0 CSV source frames are not strictly increasing")
+                import numpy as np
+
                 with np.load(stage0, allow_pickle=False) as trace:
                     trace_frames = [int(frame) for frame in trace["src_frames"]]
                 if frames != trace_frames:

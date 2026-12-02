@@ -2,12 +2,14 @@
 
 把第一人称视频中的手、物体和相机轨迹映射到 R1，在物理仿真中检查机器人能否夹起、搬运、承重后开爪并放稳。首次部署从仓内的桌面 7 开始；它已有场景和 IK，可以先验证本机的物理执行与渲染环境，再运行移动管线。
 
+**只想尽快跑一次测试？** [最少环境快速测试（附命令、实现位置和预期结果）](docs/INSTALL.md)从系统 Python 开始。桌面 7 真实物理与 HOT3D 单窗合并可共用一个 R1 环境。
+
 ## 第一次使用，按这个顺序走
 
 | 顺序 | 操作 | 看见什么才继续 |
 |---|---|---|
 | 1 · 取得代码 | 单独使用可克隆本仓。已有 Ego-Video-to-SIM 时，进入其中的 `Real2SimGripper/` 即可。下面所有命令从含 `pipeline/` 和 `inputs/` 的项目根目录执行。 | `test -f pipeline/video_to_r1.py` 成功。 |
-| 2 · 配置机器 | 单张 RTX A6000 按[单卡手册第 1、2 节](docs/agent3/SINGLE_GPU.md)安装驱动依赖、R1 与 Pink，并在当前 Bash 中导出解释器和输出目录。通用 Linux 安装见[安装说明](docs/INSTALL.md)。 | Vulkan 能枚举 NVIDIA 设备；两个 Python 的导入检查通过。 |
+| 2 · 配置机器 | 按[快速测试 B](docs/INSTALL.md)复用或安装一个 R1 环境并导出解释器。Pink 在运行需要它的移动物理时再配。 | Vulkan 能枚举 NVIDIA 设备，R1 Python 导入检查通过。 |
 | 3 · 跑第一条物理 | 运行下节桌面 7。随仓提供冻结场景、IK 和输入哈希。 | 本次生成的 trace、逐帧表和 verdict 可读。用 verdict 单独判断抓放质量。 |
 | 4 · 验移动执行 | 恢复 ep4 原片后，按下文运行五样本 `check`。先选 `physics 1` 复核冻结包；要验新交互用 `both 1`。单卡每次只跑一个样本。 | 输入核验显示 5 条；在新批次的 results.json 逐条查看执行状态。 |
 | 5 · 接自己的原片 | 按下表走三个 Agent，保存同一原片、源帧、手侧、物体 ID 和尺度。新片还需同源样本配置、原始重定向包及经确认的接触窗。 | 本片配准通过，新 pair 与实际加载哈希对应后，才用物理结果评估本片。 |
@@ -43,7 +45,7 @@ bash examples/tabletop/7/run_frozen_replay.sh &&
 
 ## 运行五个冻结样本
 
-沿用单卡手册中的 R1_PY、PINK_PYTHON 和 R1_RUN_ROOT。GitHub 包含四条原片和五条的冻结计算输入；第五条 ep4 需按[输入清单](inputs/README.md)恢复并核验。先检查文件，再选择一种运行方式。
+输入 check 可直接用系统 Python；执行移动物理前按[单卡手册](docs/agent3/SINGLE_GPU.md)设置 R1_PY、PINK_PYTHON 和 R1_RUN_ROOT。GitHub 包含四条原片和五条的冻结计算输入；第五条 ep4 需按[输入清单](inputs/README.md)恢复并核验。先检查文件，再选择一种运行方式。
 
 ~~~bash
 bash pipeline/run_mobile_suite.sh check

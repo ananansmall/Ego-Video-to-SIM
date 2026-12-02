@@ -14,30 +14,30 @@ ffmpeg -version | head -1
 
 系统需要 Conda、ffmpeg 和 Vulkan 工具。五样本的几何、轨迹和配置从[冻结清单](../../configs/mobile/mobile_suite.json)读取。按[输入说明](../../inputs/README.md)恢复 ep4 原片到 `inputs/frozen/ep4/file-003.mp4`。只运行仓内桌面 7 冻结例子时无需 ep4，也无需重新下载视觉模型。
 
-## 2. 建立两个解释器并选择单卡
+## 2. 按测试选择解释器
 
-首次创建环境时执行以下命令。下面的环境名同时用于后续命令，可在安装时自行指定。
+只核对输入与入口时，照[快速测试 A](../INSTALL.md)使用系统 Python。桌面 7 物理回放和 HOT3D 纯接触窗合并共用[快速测试 B、C](../INSTALL.md)的 R1 环境。完成 B 后保留同一终端中的 R1_PY、PYTHON 和 CUDA_VISIBLE_DEVICES。
+
+运行当前五样本默认的移动物理配置时，再配置 Pink。如果已有可用 worker，设置 PINK_PYTHON 为对应 Python 的绝对路径并跳过创建命令。新装仅执行一次：
 
 ~~~bash
-conda create -y -n r1-physics python=3.10
 conda create -y -n pink python=3.12
-conda run -n r1-physics python -m pip install -r pipeline/dependencies/requirements-r1-physics.txt
 conda run -n pink python -m pip install -r pipeline/dependencies/requirements-pink-worker.txt
+export PINK_PYTHON="$(conda run -n pink which python)"
 ~~~
 
-每次开启新的 Bash 会话，在项目根目录执行以下配置。显式设置两个解释器，避免批跑入口回退到历史环境目录。
+在已完成 R1 配置的同一会话继续。重新打开终端时，先激活原 R1 环境，再执行下段；若自定义了 Pink 环境名，按实际安装位置设置 PINK_PYTHON。
 
 ~~~bash
 source pipeline/portable_env.sh
 export CUDA_VISIBLE_DEVICES=0
-export R1_PY="$(conda run -n r1-physics which python)"
+export R1_PY="$(command -v python)"
 export PYTHON="$R1_PY"
-export PINK_PYTHON="$(conda run -n pink which python)"
+export PINK_PYTHON="${PINK_PYTHON:-$(conda run -n pink which python)}"
 export R1_SUITE_MANIFEST="$PWD/configs/mobile/mobile_suite.json"
 export R1_RUN_ROOT="$PWD/outputs/regression"
 "$R1_PY" -c 'import sapien; print(sapien.__file__)'
 "$PINK_PYTHON" -c 'import pink, pinocchio; print(pink.__file__)'
-bash pipeline/dependencies/fetch_source.sh GalaxeaManipSim
 ~~~
 
 ## 3. 在目标机分清三种验证

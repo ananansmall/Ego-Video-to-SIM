@@ -17,7 +17,7 @@ case "$phase" in
         exit 0
         ;;
     check)
-        exec "$python" "${suite[@]}" --check-inputs
+        exec "${R1_PY:-python3}" "${suite[@]}" --check-inputs
         ;;
     both|preflight) ;;
     physics) replay=(--regression-replay) ;;
