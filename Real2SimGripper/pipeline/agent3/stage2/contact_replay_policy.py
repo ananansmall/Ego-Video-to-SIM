@@ -5,6 +5,27 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 
+def locked_xy_drift_mm(base_xy, locked):
+    """Distance to the position preceding each continuous lock, in mm."""
+    drift = np.full(len(locked), np.nan)
+    for i in np.flatnonzero(locked):
+        if i == 0 or not locked[i-1]:
+            anchor = base_xy[max(0, i-1), :2]
+        drift[i] = 1000. * np.linalg.norm(base_xy[i, :2] - anchor)
+    return drift
+
+
+def slip_preload_width(width, floor, rest_span_m, anchor, pads, objects):
+    """Reduce each finger target for new downward slip of the object in the pad frame."""
+    previous, current = np.linalg.solve(pads, objects)[:, :3, 3]
+    down = -pads[-1, 2, :3]
+    held_center = np.linalg.inv(anchor)[:3, 3]
+    excess = np.dot(current - held_center, down) - rest_span_m
+    growth = np.dot(current - previous, down)
+    correction = max(0., min(excess, growth)) / 2.
+    return min(width, max(floor, width - correction))
+
+
 def station_ready(measured, issued, goal, xy_step, yaw_step):
     """Authorize interaction only after issuing the fixed station and measuring a dwell."""
     if len(measured) < 2 or not np.allclose(issued, goal, atol=1e-8, rtol=0):
@@ -32,9 +53,9 @@ def aperture_state_edges(states, widths, tolerance=.002):
     return close, opened
 
 
-def right_aperture(request, previous, settled, holding, release_authorized):
+def right_aperture(request, previous, settled, holding, release_authorized, secured_preload=False):
     """Hold an unsettled close or an in-hand opening without release authorization."""
-    if request < previous and not settled:
+    if request < previous and not (settled or (holding and secured_preload)):
         return previous
     if request > previous and holding and not release_authorized:
         return previous
@@ -60,7 +81,8 @@ def source_carry_phase(travel_rows):
 
 def anchored_carry_reference(start_object, goal_object, object_to_pad, start_base, goal_base,
                              collision_vertices, origin_top, hold_mm, travel_rows, lower_rows,
-                             source_objects=None, local_clearance=None):
+                             source_objects=None, local_clearance=None, source_base=None,
+                             preserve_source_geometry=False, local_height_step_m=None):
     """Sample a smooth, height-safe transport and a stationary lowering phase.
 
     The start poses are the previous physical observation and issued base at
@@ -71,6 +93,10 @@ def anchored_carry_reference(start_object, goal_object, object_to_pad, start_bas
         raise ValueError("carry and lower phases require at least one row each")
     if not np.isfinite(origin_top) or not np.isfinite(hold_mm) or hold_mm < 0:
         raise ValueError("carry reference requires a measured origin and a finite clearance")
+    if local_height_step_m is not None and (
+            not np.isfinite(local_height_step_m) or local_height_step_m <= 0
+            or not preserve_source_geometry or local_clearance is None):
+        raise ValueError("local height requires preserved source geometry and a positive swept clearance step")
     vertices = np.asarray(collision_vertices)
     if vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices) or not np.isfinite(vertices).all():
         raise ValueError("carry reference requires finite object collision vertices")
@@ -100,12 +126,40 @@ def anchored_carry_reference(start_object, goal_object, object_to_pad, start_bas
         seam = phase**3 * (10. + phase*(-15. + 6.*phase))
         clock = np.linspace(0., 1., len(source))
         src_r = Rotation.from_matrix(source[:, :3, :3])
-        correction = Slerp([0., 1.], Rotation.concatenate(
-            [start_r*src_r[0].inv(), goal_r*src_r[-1].inv()]))(seam)
-        travel[:, :3, :3] = (correction*Slerp(clock, src_r)(phase)).as_matrix()
+        start_delta = start_object[:3, 3] - source[0, :3, 3]
+        end_delta = goal_object[:3, 3] - source[-1, :3, 3]
+        start_rotation = start_r * src_r[0].inv()
+        end_rotation = goal_r * src_r[-1].inv()
+        start_weight, end_weight = 1. - seam, seam
+        if preserve_source_geometry:
+            # Taper only over the travel needed to absorb each pose mismatch.
+            # A quintic has a 1.875 peak slope. Allow twice each correction
+            # when there is room, and fit both transitions on short paths.
+            radius = np.linalg.norm(vertices, axis=1).max()
+            source_distance = np.r_[0., np.cumsum(np.linalg.norm(
+                np.diff(source[:, :3, 3], axis=0), axis=1))]
+            distance = source_distance[-1]
+            if distance > 0.:
+                widths = 2. * np.array([np.linalg.norm(start_delta) + radius * start_rotation.magnitude(),
+                                        np.linalg.norm(end_delta) + radius * end_rotation.magnitude()])
+                widths /= max(1., widths.sum() / distance)
+                along = np.interp(phase, clock, source_distance)
+                bounds = np.clip(np.array([along, distance - along]) /
+                                 np.maximum(widths[:, None], 1e-12), 0., 1.)
+                start_weight, end_weight = 1. - bounds**3 * (10. + bounds * (-15. + 6. * bounds))
+                start_weight[-1], end_weight[-1] = 0., 1.
+        correction = (Rotation.from_rotvec(start_weight[:, None] * start_rotation.as_rotvec())
+                      * Rotation.from_rotvec(end_weight[:, None] * end_rotation.as_rotvec())
+                      if preserve_source_geometry else Slerp(
+                          [0., 1.], Rotation.concatenate([start_rotation, end_rotation]))(seam))
+        travel[:, :3, :3] = (correction * Slerp(clock, src_r)(phase)).as_matrix()
         src_xyz = np.column_stack([np.interp(phase, clock, values) for values in source[:, :3, 3].T])
-        travel[:, :3, 3] = (src_xyz + (1-seam[:, None])*(start_object[:3,3]-source[0,:3,3])
-                              + seam[:, None]*(goal_object[:3,3]-source[-1,:3,3]))
+        travel[:, :3, 3] = src_xyz + start_weight[:, None] * start_delta + end_weight[:, None] * end_delta
+        if local_height_step_m is not None:
+            # Keep the screened XY and orientation seams. Compute the Z
+            # lift from swept supports, plus any required terminal hover.
+            travel[:, 2, 3] -= end_weight * end_delta[2]
+            final_lift = max(0., goal_object[2, 3] - travel[-1, 2, 3])
         bottom = travel[:, 2, 3] + np.min(vertices @ travel[:, 2, :3].T, axis=0)
         if local_clearance is None:
             travel[:, 2, 3] += np.maximum(0., initial_bottom-bottom)
@@ -120,6 +174,14 @@ def anchored_carry_reference(start_object, goal_object, object_to_pad, start_bas
                     lift[k-1] = max(lift[k-1], deficit)
                 lift[k] = deficit
                 previous = pose
+            if local_height_step_m is not None:
+                lift[-1] = max(lift[-1], final_lift)
+                # The smallest envelope above the swept deficits under
+                # the same per-row motion budget in either direction.
+                for k in range(travel_rows - 2, -1, -1):
+                    lift[k] = max(lift[k], lift[k+1] - local_height_step_m)
+                for k in range(1, travel_rows):
+                    lift[k] = max(lift[k], lift[k-1] - local_height_step_m)
             travel[:, 2, 3] += lift
             if local_clearance(travel[0], start_object) + 1e-6 < hold_mm:
                 raise ValueError("source carry cannot join the first segment above local clearance")
@@ -131,10 +193,74 @@ def anchored_carry_reference(start_object, goal_object, object_to_pad, start_bas
     base_delta = np.asarray(goal_base) - start_base
     base_delta[2] = np.arctan2(np.sin(base_delta[2]), np.cos(base_delta[2]))
     base_travel = start_base + advance[:, None]*base_delta
-    if source_objects is not None:
+    if source_base is not None:
+        route = np.asarray(source_base, dtype=float).copy()
+        if source_objects is None or route.shape != (len(source_objects), 3) or not np.isfinite(route).all():
+            raise ValueError("source base route must align with the source object path")
+        route[:, 2] = np.unwrap(route[:, 2])
+        route[:, 2] += 2*np.pi*np.round((start_base[2]-route[0, 2])/(2*np.pi))
+        base_travel = np.column_stack([np.interp(phase, clock, axis) for axis in route.T])
+        base_travel += (1-seam[:, None])*(start_base-route[0])
+    elif source_objects is not None:
         base_travel[:, :2] = start_base[:2] + travel[:, :2, 3] - start_object[:2, 3]
     base_targets = np.concatenate((base_travel, np.repeat(base_travel[-1:], lower_rows, axis=0)))
     return object_targets, object_targets @ object_to_pad, base_targets
+
+
+def retarget_station(route, travel_rows, destination, *, by_distance=False):
+    """Keep the carry seam and ease XY and yaw to the screened station."""
+    if travel_rows < 2 or travel_rows > len(route):
+        raise ValueError("Station splice requires at least two travel control rows")
+    offset = np.asarray(destination, float) - route[travel_rows - 1]
+    offset[2] = np.arctan2(np.sin(offset[2]), np.cos(offset[2]))
+    progress = np.linspace(0., 1., travel_rows)
+    if by_distance:
+        # Preserve stationary pivots in the source route.
+        distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(route[:travel_rows, :2], axis=0), axis=1))]
+        if distance[-1] > 1e-9:
+            progress = distance / distance[-1]
+    ramp = progress ** 2 * (3. - 2. * progress)
+    adjusted = route.copy()
+    adjusted[:travel_rows] += ramp[:, None] * offset
+    adjusted[travel_rows:] = adjusted[travel_rows - 1]
+    return adjusted, offset, np.r_[ramp, np.ones(len(route) - travel_rows)]
+
+
+def passive_release_bounds(limits, previous, measured, row_step, substeps):
+    """Reserve a command increment and observed tracking lag inside mechanical limits."""
+    lo, hi = np.asarray(limits, float).T
+    reserve = np.maximum(row_step / substeps, np.abs(measured - previous))
+    reserve = np.minimum(reserve, np.minimum(.5 * row_step, .25 * (hi - lo)))
+    return np.maximum(lo + reserve, previous - row_step), np.minimum(hi - reserve, previous + row_step), reserve
+
+
+def bounded_pad_step(current, target, position_step, angle_step):
+    """Advance toward a rejoin target without a discontinuity in either pose component."""
+    result = current.copy()
+    delta = target[:3, 3] - current[:3, 3]
+    relative = Rotation.from_matrix(current[:3, :3].T @ target[:3, :3]).as_rotvec()
+    result[:3, 3] += delta * min(1., position_step / max(np.linalg.norm(delta), 1e-9))
+    result[:3, :3] = current[:3, :3] @ Rotation.from_rotvec(
+        relative * min(1., angle_step / max(np.linalg.norm(relative), 1e-9))).as_matrix()
+    return result
+
+
+def bounded_release_rejoin(current, previous, source, center, keepout, position_step, angle_step):
+    """Take a bounded source step, or climb around its object keep-out."""
+    def clear(candidate):
+        delta = candidate[:3, 3] - current[:3, 3]
+        closest = current[:3, 3] + delta * np.clip(
+            (center - current[:3, 3]) @ delta / max(delta @ delta, 1e-12), 0., 1.)
+        return np.linalg.norm(closest - center) >= keepout
+
+    candidate = bounded_pad_step(previous, source, position_step, angle_step)
+    if clear(candidate):
+        return candidate
+    # Use the same motion budget to climb above the sphere before crossing it.
+    above = current.copy()
+    above[2, 3] = max(above[2, 3], center[2] + keepout + position_step)
+    candidate = bounded_pad_step(previous, above, position_step, angle_step)
+    return candidate if clear(candidate) else None
 
 
 def independent_rest_window(steps, supported, positions, max_span_m):
@@ -336,6 +462,22 @@ def protected_transport(source_frames, plans, fps, baseline, progressive, step_l
 
 
 if __name__ == "__main__":
+    # Sub-threshold steps can add up to a real translation while the station is locked.
+    base = np.column_stack(([0., .002, .004, .006, .1, .1], np.zeros(6)))
+    locked = np.array([False, True, True, True, False, True])
+    np.testing.assert_allclose(locked_xy_drift_mm(base, locked), [np.nan, 2., 4., 6., np.nan, 0.],
+                               equal_nan=True)
+    # Common rigid motion must not squeeze the object; growing gravity slip may.
+    pads = np.tile(np.eye(4), (2, 1, 1))
+    pads[1, :3, :3] = Rotation.from_euler("x", .2).as_matrix()
+    pads[1, :3, 3] = [.1, -.05, .03]
+    objects = pads.copy()
+    assert slip_preload_width(.03, .028, .005, np.eye(4), pads, objects) == .03
+    objects[1, 2, 3] -= .02
+    assert slip_preload_width(.03, .028, .005, np.eye(4), pads, objects) == .028
+    objects[1, 2, 3] += .03
+    assert slip_preload_width(.03, .028, .005, np.eye(4), pads, objects) == .03
+
     frames = np.arange(200, 225)
     obj = np.tile(np.eye(4), (len(frames), 1, 1))
     pad = obj.copy()
@@ -399,6 +541,9 @@ if __name__ == "__main__":
                 support_ids=np.array(["table", "table"] + ["chair"]*4))
     assert right_aperture(.02, .04, False, False, False) == .04
     assert right_aperture(.02, .04, True, False, False) == .02
+    assert right_aperture(.031, .032, False, True, False, secured_preload=True) == .031
+    assert right_aperture(.031, .032, False, False, False, secured_preload=True) == .032
+    assert right_aperture(.033, .032, False, True, False, secured_preload=True) == .032
     for supported in (False, True):
         release = PairReleaseAdapter(pair)
         width = .02
@@ -432,4 +577,12 @@ if __name__ == "__main__":
     assert np.allclose(np.linalg.solve(source_obj, source_pad), anchor)
     assert np.allclose(source_obj[-1], end_obj) and np.all(source_base[120:] == source_base[119])
     assert np.all(np.min(box @ source_obj[:120, 2, :3].T, axis=0) + source_obj[:120, 2, 3] >= .82)
+    # Identical source progress for the hand, object and authored half-turn.
+    route = np.array([[0., 0., np.pi/2], [0., 0., np.pi], [.9, .4, -np.pi/2]])
+    _, _, followed = anchored_carry_reference(
+        start_obj, end_obj, anchor, route[0], route[-1], box, .78, 40., 120, 30,
+        source_objects=path, source_base=route)
+    np.testing.assert_allclose(followed[-1], [.9, .4, 3*np.pi/2])
+    assert np.all(np.diff(followed[:, 2]) >= 0.)
+    assert followed[50, 1] < .05  # Rotate before translating, independently of cup XY.
     print("Contact planning, station dwell, authorized aperture and anchored carry reference checks passed.")

@@ -23,9 +23,9 @@ unavailable markers), applies the shared first-pass smoothing policy from
                          protection counts, delta statistics, adjacent-step
                          diagnostics and the protected-rows-unchanged assertion.
 
-The retargeting itself is not re-run: the input trace already carries the
-original retarget (MANO j0/j4/j8 SVD -> R1 pad + width) and this step only
-freezes it.
+The input trace supplies pad poses and jaw openings. Read its source receipt
+for the hand landmark convention and the retargeting method. This step freezes
+those targets and smooths free segments under the policy above.
 """
 import argparse
 import csv

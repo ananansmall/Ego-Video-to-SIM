@@ -8,8 +8,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 
-def load_source_cameras(path, frames, video_sha256):
-    """Read same-video OpenCV observations and join exact source rows."""
+def load_source_cameras(path, frames, video_sha256, *, spatial=None, geometry=None):
+    """Join same-video OpenCV cameras in the receiving Stage 0 or pair world."""
+    spatial = {} if spatial is None else spatial
+    world_digest = str(np.asarray(spatial.get("spatial_geometry_sha256", "")).item())
     with np.load(path, allow_pickle=False) as cameras:
         if "video_sha256" not in cameras or str(cameras["video_sha256"].item()) != video_sha256:
             raise ValueError("Source camera track belongs to a different video")
@@ -17,9 +19,22 @@ def load_source_cameras(path, frames, video_sha256):
         poses = np.asarray(cameras["T_world_camera" if world else "T_ras_camera"], dtype=float)
         keys = cameras["source_frames"]
         valid = cameras.get("valid", np.ones(len(keys), bool)).astype(bool)
+        camera_digest = str(cameras["spatial_geometry_sha256"].item()) if "spatial_geometry_sha256" in cameras else ""
+    if camera_digest and (not world or camera_digest != world_digest):
+        raise ValueError("Source cameras belong to a different scaled world")
     if (keys.ndim != 1 or keys.dtype.kind not in "iu" or np.any(np.diff(keys.astype(np.int64)) <= 0)
             or poses.shape != (len(keys), 4, 4) or valid.shape != keys.shape):
         raise ValueError("Source cameras need ordered frame IDs and a 4x4 pose per row")
+    if world_digest and world and not camera_digest:
+        # The external registration is in the original metric world. The
+        # optional Stage 0 similarity scales camera centres, not optical axes.
+        recorded = (geometry or {}).get("spatial_normalization", {}).get("scale")
+        factor = spatial.get("spatial_scale_factor", recorded)
+        if factor is None or not np.isfinite(float(factor)) or float(factor) <= 0:
+            raise ValueError("Scaled world requires its original-to-world camera scale")
+        if recorded is not None and not np.isclose(float(factor), float(recorded), rtol=1e-9, atol=0.):
+            raise ValueError("Camera scale differs between the motion package and its geometry")
+        poses[:, :3, 3] *= float(factor)
     rotations = poses[valid, :3, :3]
     if (not np.isfinite(poses[valid]).all() or not np.allclose(poses[valid, 3], [0, 0, 0, 1])
             or not np.allclose(rotations.transpose(0, 2, 1) @ rotations, np.eye(3), atol=1e-3)
@@ -65,14 +80,37 @@ def prepare_scaled_assets(trace, spec, output):
         raise ValueError("Stage 0 trace was already scaled")
     package = Path(spec["asset_package"])
     geometry = json.loads((package / "geometry.json").read_text())
-    anchor = spec["anchor_support"]
-    source = float(geometry["supports"][anchor]["center"][2])
-    goal = float(spec["target_support_height_m"])
-    if not np.isfinite([source, goal]).all() or min(source, goal) <= 0:
-        raise ValueError("Support anchor and target must have positive finite height above z=0")
-    factor = goal / source
-    report = {"source_package": str(package), "anchor_support": anchor, "from_m": source,
-              "to_m": goal, "scale": factor, "reason": spec["evidence"], "floor_z_m": 0.0}
+    if "hand_to_gripper" in spec:
+        calibration = spec["hand_to_gripper"]
+        if "anchor_support" in spec or "target_support_height_m" in spec:
+            raise ValueError("Choose one calibration of the shared scene scale")
+        if calibration.get("registered_geometry_sha256") != hashlib.sha256((package/"geometry.json").read_bytes()).hexdigest():
+            raise ValueError("Hand calibration must refer to this verified VGGT geometry")
+        hand = np.asarray(calibration["hand_contact_span_map"], float)
+        pad = np.asarray(calibration["gripper_pad_span_m"], float)
+        if (hand.ndim != 1 or hand.shape != pad.shape or len(hand) < 2
+                or not np.isfinite(np.r_[hand,pad]).all() or np.any(hand <= 0) or np.any(pad <= 0)):
+            raise ValueError("Match at least two measured hand contact spans to functional pad spans")
+        maximum = float(calibration["max_usable_pad_span_m"])
+        if not np.isfinite(maximum) or maximum <= 0. or np.any(pad > maximum):
+            raise ValueError("Calibration exceeds the usable gripper aperture")
+        factor = float(np.median(pad/hand))
+        residual = np.abs(hand*factor-pad)
+        tolerance = float(calibration["max_span_residual_m"])
+        if not np.isfinite(tolerance) or tolerance < 0. or np.any(residual > tolerance):
+            raise ValueError("Hand and gripper anchors disagree on a single scale")
+        report = dict(source_package=str(package), scale=factor, reason=spec["evidence"], floor_z_m=0.,
+                      method="same_world_hand_to_gripper", correspondences=len(hand),
+                      max_span_residual_m=float(residual.max()))
+    else:
+        anchor = spec["anchor_support"]
+        source = float(geometry["supports"][anchor]["center"][2])
+        goal = float(spec["target_support_height_m"])
+        if not np.isfinite([source, goal]).all() or min(source, goal) <= 0:
+            raise ValueError("Support anchor and target must have positive finite height above z=0")
+        factor = goal / source
+        report = {"source_package": str(package), "anchor_support": anchor, "from_m": source,
+                  "to_m": goal, "scale": factor, "reason": spec["evidence"], "floor_z_m": 0.0}
     if not report["reason"]:
         raise ValueError("Provide the target height measurement or test design")
     for key in ("T_world_pad", "T_world_pad_left", "T_world_object", "head_reference_pose"):
@@ -160,7 +198,7 @@ def camera_stance_route(poses, observed, frames, route, pads, head_reference):
 
 
 def head_ik_reference(poses, observed, frames, fps, head_pose, shared_world):
-    """Use source yaw/pitch and relative registered XY with robot-defined height."""
+    """Use the source optical direction and registered XY displacement; leave head Z to robot FK."""
     pose = np.asarray(poses, dtype=float)
     observed = np.asarray(observed, dtype=bool)
     if pose.shape != (len(frames), 4, 4) or observed.shape != frames.shape:
@@ -180,7 +218,7 @@ def head_ik_reference(poses, observed, frames, fps, head_pose, shared_world):
     targets[rows, :2] = np.column_stack((yaw, pitch))
     if shared_world:
         targets[rows, 2:4] = head_pose[:2, 3] + pose[rows, :2, 3] - pose[rows[0], :2, 3]
-    targets[rows, 4] = head_pose[2, 3]
+    # Column 4 stays unobserved so IK can lower or raise the robot while tracking the hands.
     # Short gaps produce a continuous IK preference. The original observations
     # and their validity remain unchanged for measurement and rendering.
     for left, right in zip(rows[:-1], rows[1:]):

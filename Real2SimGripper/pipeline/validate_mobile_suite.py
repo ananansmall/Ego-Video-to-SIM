@@ -13,6 +13,7 @@ import shutil
 import shlex
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -135,10 +136,13 @@ def promotion_blockers(spec, case, stage0, video, package, registered, args, pre
     if not rows:
         blockers.append("Stage0.0 CSV does not cover the source timeline")
     # Apply the existing Stage 2 black/red gate before promotion; this adds no new limits.
-    for key, p95_limit, max_limit, label in (
-            ("pad_fk_position_error_mm", 30.0, 60.0, "position"),
-            ("pad_fk_orientation_error_deg", 12.0, 25.0, "SO(3) orientation")):
-        summary = metrics.get(key) or {}
+    residuals = [(metrics.get("pad_fk_position_error_mm"), 30., 60., "position"),
+                 (metrics.get("pad_fk_orientation_error_deg"), 12., 25., "SO(3) orientation")]
+    bimanual = metrics.get("bimanual") or {}
+    if bimanual.get("left_fk_valid_rows"):
+        residuals.extend([(bimanual.get("left_target_to_fk_mm"), 30., 60., "left position"),
+                          (bimanual.get("left_target_to_fk_deg"), 12., 25., "left SO(3) orientation")])
+    for summary, p95_limit, max_limit, label in residuals:
         try:
             p95, maximum = float(summary["p95"]), float(summary["max"])
             if not math.isfinite(p95) or not math.isfinite(maximum):
@@ -167,6 +171,10 @@ def promotion_blockers(spec, case, stage0, video, package, registered, args, pre
 
                 with np.load(stage0, allow_pickle=False) as trace:
                     trace_frames = [int(frame) for frame in trace["src_frames"]]
+                    if "T_world_pad_left" in trace:
+                        valid = trace["left_pad_valid"]
+                        if valid.shape != (len(trace_frames),) or int(np.count_nonzero(valid)) != bimanual.get("left_fk_valid_rows"):
+                            blockers.append("Stage0.0 left FK evidence does not cover the valid source targets")
                 if frames != trace_frames:
                     blockers.append("Stage0.0 CSV source frames do not exactly match the trace timeline")
                 frame_rows = {frame: row for frame, row in zip(frames, rows)}
@@ -298,6 +306,8 @@ def validate_case(name, spec, args):
                "--package", package, "--video", video, "--out", case/"preflight"]
         if registered or camera:
             cmd += ["--source-cameras", registered or camera]
+            if args.follow_camera:
+                cmd.append("--follow-camera")
         if args.plan_camera_stance and registered:
             cmd.append("--plan-camera-stance")
         results["preflight_exit"] = run_command(cmd, case/"preflight.log")
@@ -414,31 +424,53 @@ def validate_case(name, spec, args):
     return results
 
 
+def check_case_inputs(spec):
+    promotion = spec.get("promotion")
+    package = (local(promotion.get("retarget_package", spec["package"]))
+               if isinstance(promotion, dict) else local(spec["package"]))
+    inputs = {"stage0": local(spec["stage0"]), "video": local(spec["video"]),
+              "pair": package/"paired_targets.npz", "geometry": package/"geometry.json"}
+    if spec.get("source_cameras"):
+        inputs["source_cameras"] = local(spec["source_cameras"])
+    if spec.get("registered_cameras"):
+        inputs["registered_cameras"] = local(spec["registered_cameras"])
+    for key, path in inputs.items():
+        if not path.is_file():
+            raise ValueError(f"missing {key}: {path}")
+    for key, expected in spec.get("sha256", {}).items():
+        if key not in inputs:
+            raise ValueError(f"unrecognized input checksum key: {key}")
+        actual = digest(inputs[key])
+        if actual != expected:
+            raise ValueError(f"{key} SHA-256 mismatch: expected {expected}, got {actual}")
+    return verify_geometry(package, spec.get("geometry_assets_sha256"))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("manifest", type=Path)
-    ap.add_argument("--out", type=Path, help="empty or new output directory")
+    output = ap.add_mutually_exclusive_group()
+    output.add_argument("--run-root", type=Path, help="allocate a unique batch here after verifying inputs")
+    output.add_argument("--out", type=Path, help="empty or new output directory")
     ap.add_argument("--check-inputs", action="store_true", help="verify suite inputs without running or writing outputs")
     ap.add_argument("--phase", choices=("preflight", "physics", "both"), default="both")
     ap.add_argument("--regression-replay", action="store_true",
                     help="explicitly replay the manifest's frozen pair as a historical regression")
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--follow-camera", action="store_true",
-                    help="Compare active camera IK on frozen pairs that have a camera track")
+                    help="Use the source camera as a soft IK target in preflight and execution when a track is supplied")
     ap.add_argument("--plan-camera-stance", action="store_true",
                     help="Preview camera-side stations for cases with registered poses; execution keeps the supplied pair")
     ap.add_argument("--runner-args", help="override the shared physics arguments in the manifest")
     args = ap.parse_args()
     if args.plan_camera_stance and args.phase not in ("preflight", "both"):
         ap.error("--plan-camera-stance requires Stage0.0 preflight")
-    if args.follow_camera and args.phase == "preflight":
-        ap.error("--follow-camera compares physical replay; use --phase physics or both")
     if args.phase == "physics" and not args.regression_replay:
         ap.error("physics-only uses the manifest's frozen pair; pass --regression-replay explicitly")
     if args.regression_replay and args.phase == "preflight":
         ap.error("--regression-replay requires --phase physics or both")
-    if args.out is None and not args.check_inputs:
-        ap.error("--out is required for a replay")
+    if args.out is None and args.run_root is None and not args.check_inputs:
+        ap.error("--out or --run-root is required for a replay")
     data = json.loads(args.manifest.read_text())
     if args.runner_args is None:
         runner_args = data.get("runner_args", [])
@@ -454,36 +486,30 @@ def main():
     cases = data["cases"]
     if not cases or args.jobs < 1:
         ap.error("a nonempty case list and positive worker count are required")
+    failed_inputs = 0
     for name, spec in cases.items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
             ap.error(f"invalid case name: {name}")
-        promotion = spec.get("promotion")
-        package = (local(promotion.get("retarget_package", spec["package"]))
-                   if isinstance(promotion, dict) else local(spec["package"]))
-        inputs = {"stage0": local(spec["stage0"]), "video": local(spec["video"]),
-                  "pair": package/"paired_targets.npz", "geometry": package/"geometry.json"}
-        if spec.get("source_cameras"):
-            inputs["source_cameras"] = local(spec["source_cameras"])
-        if spec.get("registered_cameras"):
-            inputs["registered_cameras"] = local(spec["registered_cameras"])
-        for key, path in inputs.items():
-            if not path.is_file():
-                ap.error(f"{name}: missing {key}: {path}")
-        for key, expected in spec.get("sha256", {}).items():
-            if key not in inputs:
-                ap.error(f"{name}: unrecognized input checksum key: {key}")
-            actual = digest(inputs[key])
-            if actual != expected:
-                ap.error(f"{name}: {key} SHA-256 mismatch: expected {expected}, got {actual}")
         try:
-            count = verify_geometry(package, spec.get("geometry_assets_sha256"))
+            count = check_case_inputs(spec)
         except (OSError, ValueError, KeyError) as exc:
-            ap.error(f"{name}: {exc}")
+            if not args.check_inputs:
+                ap.error(f"{name}: {exc}")
+            print(f"{name}: FAIL: {exc}", file=sys.stderr)
+            failed_inputs += 1
+            continue
         if args.check_inputs:
             print(f"{name}: {count} geometry asset files checked")
     if args.check_inputs:
+        if failed_inputs:
+            print(f"Checked {len(cases)} cases: {failed_inputs} failed input validation", file=sys.stderr)
+            return 2
         print(f"Checked {len(cases)} cases: files and configured SHA-256 digests match")
         return 0
+    if args.run_root is not None:
+        args.run_root.mkdir(parents=True, exist_ok=True)
+        args.out = Path(tempfile.mkdtemp(prefix="five.", dir=args.run_root))
+        print(f"Run output: {args.out}", flush=True)
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     if any(args.out.iterdir()):

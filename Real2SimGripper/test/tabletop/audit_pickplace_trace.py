@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-def read_trace(run, expected_sha):
+def read_trace(run, expected_sha, *, read_bottom=False):
     path = run / "exec_trace.npz"
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != expected_sha:
@@ -27,10 +27,18 @@ def read_trace(run, expected_sha):
     if not np.array_equal(frames, [int(row["source_frame"]) for row in rows]):
         raise ValueError(f"{path}: contact CSV and trace timelines differ")
     furniture = np.array([int(row["robot_furniture_substeps"]) for row in rows])
+    if read_bottom:
+        xyz = np.array([[float(row["case_" + axis + "_m"]) for axis in "xyz"] for row in rows])
+        bottom = np.array([float(row["case_bottom_z_m"]) for row in rows])
+        if not np.isfinite(bottom).all() or not np.allclose(
+                xyz, trace["actual_object"][:, :3, 3], atol=1e-7, rtol=0):
+            raise ValueError(f"{run}: object positions in the CSV must match the physics trace")
+        trace["measured_bottom_z_m"] = bottom
     return trace, furniture
 
 
-def audit_event(trace, furniture, event, drift_limit, minimum_support, slip_limit):
+def audit_event(trace, furniture, event, drift_limit, minimum_support, slip_limit,
+                pickup_surface_z_m=None, min_lift_mm=None):
     frames = trace["source_frames"]
     lift, request, end = (event[key] for key in ("lift", "request", "end"))
     authorized = event["authorized"]
@@ -106,7 +114,18 @@ def audit_event(trace, furniture, event, drift_limit, minimum_support, slip_limi
         "last_15_frames_drift_under_limit": drift is not None and drift <= drift_limit,
         "no_ground_or_furniture_contact": not np.any(ground > 1e-6) and not np.any(furniture[lift_i:end_i + 1]),
     }
+    lift_height = None
+    if pickup_surface_z_m is not None:
+        other_columns = [i for i in range(len(columns)) if i not in fingers]
+        airborne = ((bilateral[carry] > 0)
+                    & np.all(impulses[carry][:, other_columns] <= 1e-6, axis=1))
+        if airborne.any():
+            height_m = trace["measured_bottom_z_m"][carry][airborne] - pickup_surface_z_m
+            lift_height = float(height_m.max() * 1000)
+        if min_lift_mm is not None:
+            checks["airborne_bottom_reaches_min_lift"] = lift_height is not None and lift_height >= min_lift_mm
     return {
+        "airborne_bottom_above_pickup_surface_max_mm": lift_height,
         "source_events": event,
         "carry_frames": [int(frames[carry.start]), int(frames[carry.stop - 1])],
         "carry_contact_loss_frames": frames[carry][bilateral[carry] == 0].tolist(),
@@ -134,6 +153,10 @@ def main():
     parser.add_argument("--drift-mm", type=float, default=3.)
     parser.add_argument("--support-s", type=float, default=.5)
     parser.add_argument("--carry-slip-mm", type=float, default=10.)
+    parser.add_argument("--pickup-surface-z-m", type=float,
+                        help="Measured pickup surface world Z, shared by the audited events")
+    parser.add_argument("--min-lift-mm", type=float,
+                        help="Optional offline minimum airborne object-bottom height above the pickup surface")
     parser.add_argument("--require-pass", action="store_true")
     args = parser.parse_args()
     if args.events is not None and len(args.run) != 1:
@@ -141,10 +164,15 @@ def main():
     limits = [args.drift_mm, args.support_s, args.carry_slip_mm]
     if not np.isfinite(limits).all() or min(limits) < 0 or args.support_s == 0:
         parser.error("Set finite nonnegative drift/slip limits and a positive support duration")
+    if args.pickup_surface_z_m is not None and not np.isfinite(args.pickup_surface_z_m):
+        parser.error("--pickup-surface-z-m must be finite")
+    if args.min_lift_mm is not None and (args.pickup_surface_z_m is None
+                                         or not np.isfinite(args.min_lift_mm) or args.min_lift_mm < 0):
+        parser.error("--min-lift-mm needs a finite nonnegative value and --pickup-surface-z-m")
     results = []
     for run in args.run:
         verdict = json.loads((run / "verdict.json").read_text())
-        trace, furniture = read_trace(run, verdict["trace_sha256"])
+        trace, furniture = read_trace(run, verdict["trace_sha256"], read_bottom=args.pickup_surface_z_m is not None)
         frames = trace["source_frames"]
         if args.events is None:
             events = [{
@@ -161,7 +189,8 @@ def main():
             if following["lift"] is not None and previous["end"] >= following["lift"]:
                 raise ValueError("Events must be ordered and have non-overlapping carry/settling intervals")
         missing_lift = any(event["lift"] is None for event in events)
-        audited = [audit_event(trace, furniture, event, args.drift_mm, args.support_s, args.carry_slip_mm)
+        audited = [audit_event(trace, furniture, event, args.drift_mm, args.support_s, args.carry_slip_mm,
+                               args.pickup_surface_z_m, args.min_lift_mm)
                    for event in events if event["lift"] is not None]
         results.append({
             "run": str(run.resolve()), "trace_sha256": verdict["trace_sha256"],
@@ -173,7 +202,8 @@ def main():
         })
     report = {"scope": "Trace-only checks. Source scene, grasp geometry, controller limits and rendered media need their own evidence.",
               "drift_limit_mm": args.drift_mm, "minimum_independent_support_s": args.support_s,
-              "carry_slip_limit_mm": args.carry_slip_mm, "runs": results}
+              "carry_slip_limit_mm": args.carry_slip_mm, "pickup_surface_z_m": args.pickup_surface_z_m,
+              "min_lift_mm": args.min_lift_mm, "runs": results}
     args.out.write_text(json.dumps(report, indent=2) + "\n")
     print("\n".join(f'{Path(row["run"]).parent.name}: {row["audit_status"]}' for row in results))
     if args.require_pass and any(row["audit_status"] != "pass" for row in results):

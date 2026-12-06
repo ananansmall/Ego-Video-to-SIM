@@ -66,11 +66,11 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def file_identity(path):
+def file_identity(path, *, strong=False):
     """Input identity of one file: strong hash, or size+mtime above the limit."""
     path = Path(path)
     size = path.stat().st_size
-    if size > WEAK_HASH_LIMIT:
+    if size > WEAK_HASH_LIMIT and not strong:
         return {"kind": "weak", "size": size, "mtime_ns": path.stat().st_mtime_ns}
     return {"kind": "sha256", "sha256": sha256_file(path), "size": size}
 
@@ -193,9 +193,10 @@ class Pipeline:
         self.runner = Path(args.runner or os.environ.get("R1_RUNNER") or DEFAULT_R1_RUNNER).resolve()
         self.runner_args = shlex.split(args.runner_args or os.environ.get("R1_RUNNER_ARGS", ""))
         camera_track = self.registered_cameras or self.source_cameras
-        if args.follow_camera and (camera_track is None or self.runner != DEFAULT_R1_RUNNER.resolve()
-                                   or "--no-head-ik" in self.runner_args):
-            raise ValueError("--follow-camera needs an external camera and the standard R1 runner with head IK enabled")
+        if args.follow_camera:
+            if camera_track is None or self.runner != DEFAULT_R1_RUNNER.resolve():
+                raise ValueError("--follow-camera needs an external camera and the standard R1 runner")
+            self.runner_args = [arg for arg in self.runner_args if arg != "--no-head-ik"]
         if (camera_track is not None and self.runner == DEFAULT_R1_RUNNER.resolve()
                 and "head-camera-track" not in parse_runner_args(self.runner_args)):
             self.runner_args += ["--head-camera-track", str(camera_track)]
@@ -203,7 +204,24 @@ class Pipeline:
                 self.runner_args.append("--no-head-ik")
         self.r1_py = args.r1_py or os.environ.get("R1_PY") or sys.executable
         self.status = {}
+        self.hand_checks = {}
+        self.checked_hand_inputs = set()
         self.pipeline_dir = self.out / ".pipeline"
+        self.hand_source_file = self.pipeline_dir / "agent2_source.json"
+        self.hand_reference = args.hand_reference.resolve() if args.hand_reference else None
+        self.agent2_run = args.agent2_run.resolve() if args.agent2_run else self.out
+        if self.hand_source_file.exists():
+            binding = json.loads(self.hand_source_file.read_text())
+            if binding.get("reference"):
+                pinned = (self.out / binding["reference"]).resolve()
+                if self.hand_reference is None:
+                    self.hand_reference = pinned
+                if not self.hand_reference.is_file() or sha256_file(self.hand_reference) != binding["reference_sha256"]:
+                    raise ValueError("Independent hand reference differs from this batch. Use a fresh output directory.")
+            if not args.agent2_run:
+                self.agent2_run = (self.out / binding["run"]).resolve()
+            elif self.agent2_run != (self.out / binding["run"]).resolve():
+                raise ValueError("Different Agent 2 source for this batch. Use a fresh output directory.")
         self.cache_index_path = (Path(args.cache_index).resolve() if args.cache_index
                                  else self.pipeline_dir / "cache_index.json")
         self.cache_index = self._load_json(self.cache_index_path, [])
@@ -245,7 +263,9 @@ class Pipeline:
                 log.write(line)
                 print(f"[{name}] {line}", end="")
             code = process.wait()
-        if code != 0:
+        if code == 3 and name.startswith("check_"):
+            print(f"[{name}] BLOCKED: required artifact unavailable")
+        elif code != 0:
             self.status[name] = {"state": "failed", "exit_code": code, "log": str(log_path)}
             tail = "\n".join(log_path.read_text().splitlines()[-30:])
             print(f"stage '{name}' failed with exit code {code}; log tail:\n{tail}", file=sys.stderr)
@@ -259,7 +279,7 @@ class Pipeline:
         for path in paths:
             path = Path(path)
             if path.is_file():
-                outputs[path.name] = file_identity(path)
+                outputs[path.name] = file_identity(path, strong=path.name in ("inference_output.pt", "ras_raw.npz"))
             elif path.is_dir():
                 outputs[path.name + "/"] = tree_identity(path)
         return outputs
@@ -288,10 +308,13 @@ class Pipeline:
         if missing:
             return False, f"cache entry files missing from {source}: {missing[:5]}"
         for rel, recorded in entry.get("files", {}).items():
-            current = file_identity(source / rel)
+            strong_output = (stage, rel) in (("ef3r", "inference_output.pt"), ("ras_map", "ras_raw.npz"))
+            if strong_output and recorded.get("kind") != "sha256":
+                return False, f"{stage} cache is missing its output SHA-256"
+            current = file_identity(source / rel, strong=strong_output)
             if recorded.get("kind") == "sha256" and current.get("sha256") != recorded.get("sha256"):
                 return False, f"cache entry file changed: {rel}"
-        target = self.out / ("registration" if stage == "register" else stage)
+        target = self.out / {"register": "registration", "ras_mainv3": "ras"}.get(stage, stage)
         target.mkdir(parents=True, exist_ok=True)
         import shutil
         for rel in entry.get("files", {}):
@@ -301,7 +324,7 @@ class Pipeline:
         plan = self._stage_identity(stage)
         if plan is None:
             return False, "cache entry inputs no longer computable"
-        if stage in ("vidihand2", "register"):
+        if stage in ("ef3r", "vidihand2", "ras_map", "ras_mainv3", "register"):
             if not all(path.is_file() for path in plan["key_outputs"]):
                 return False, "cache entry did not restore the required outputs"
             output_identities = self._record_outputs(plan["key_outputs"])
@@ -346,7 +369,7 @@ class Pipeline:
                 return None
             checkpoint = Path(root) / "checkpoints" / "EgoFound3R.pt"
             return plan(stage,
-                        {"video": file_identity(self.video),
+                        {"video": file_identity(self.video, strong=True),
                          "checkpoint": file_identity(checkpoint) if checkpoint.is_file()
                          else {"path": str(checkpoint), "missing": True}},
                         {"device": "cuda", "gpu": os.environ.get("EF3R_GPU", os.environ.get("CUDA_VISIBLE_DEVICES", "0"))},
@@ -375,7 +398,7 @@ class Pipeline:
             if any(not os.environ.get(name) for name in required):
                 return None
             return plan(stage,
-                        {"video": file_identity(self.video),
+                        {"video": file_identity(self.video, strong=True),
                          "checkpoint": file_identity(os.environ["RAS_CHECKPOINT"])},
                         {"max_frames": int(os.environ.get("RAS_MAX_FRAMES", "50"))},
                         Path(os.environ["RAS_MAP_SCRIPT"]),
@@ -386,7 +409,7 @@ class Pipeline:
             required = ("RAS_ROOT", "RAS_VLM", "RAS_CHECKPOINT")
             if any(not os.environ.get(name) for name in required):
                 return None
-            inputs = {"video": file_identity(self.video),
+            inputs = {"video": file_identity(self.video, strong=True),
                       "checkpoint": file_identity(os.environ["RAS_CHECKPOINT"]),
                       "vlm": (tree_identity(os.environ["RAS_VLM"]) if Path(os.environ["RAS_VLM"]).is_dir()
                               else file_identity(os.environ["RAS_VLM"]))}
@@ -429,13 +452,16 @@ class Pipeline:
                 return None
             inputs = {"config": load_config_paths(self.config, REPO)}
             outputs = [self.out / "stage0" / "stage0_trace.npz"]
-            scale = json.loads(self.config.read_text()).get("scene_scale")
+            settings = json.loads(self.config.read_text())
+            scale = settings.get("scene_scale")
+            if scale or settings.get("source_cameras"):
+                inputs["spatial_contract"] = file_identity(STAGE0 / "stage0_spatial.py")
             if scale:
                 inputs["geometry_assets"] = tree_identity(REPO / scale["asset_package"])
                 outputs.append(self.out / "stage0" / "spatial_assets" / "geometry.json")
             return plan(stage, inputs, {}, STAGE0 / "stage0_trace.py", outputs)
         if stage == "stage0_render":
-            trace = self.out / "stage0" / "stage0_trace.npz"
+            trace = self.stage0
             if self.video is None or self.config is None or not trace.is_file():
                 return None
             return plan(stage,
@@ -506,6 +532,11 @@ class Pipeline:
                 inputs["full_body_solver"] = file_identity(STAGE2 / "large_range_track.py")
                 inputs["runner_code"] = file_identity(self.runner)
                 physics_outputs.append(self.out / "physics" / "multicontact_trace.npz")
+            if opts.get("record-issued-drives") and self.runner == DEFAULT_R1_RUNNER.resolve():
+                inputs["runner_code"] = file_identity(self.runner)
+                trace_output = self.out / "physics" / "multicontact_trace.npz"
+                if trace_output not in physics_outputs:
+                    physics_outputs.append(trace_output)
             return plan(stage, inputs, {"runner_options": opts}, self.runner, physics_outputs)
         if stage == "audit":
             package = self.package if self.package is not None else self.out / "pair"
@@ -534,6 +565,7 @@ class Pipeline:
                 if self.source_cameras is not None:
                     inputs["source_cameras"] = file_identity(self.source_cameras)
                 if self.registered_cameras is not None or self.source_cameras is not None:
+                    inputs["spatial_contract"] = file_identity(STAGE0 / "stage0_spatial.py")
                     outputs.append("camera_heading.csv")
                 if self.registered_cameras is not None:
                     inputs["registered_cameras"] = file_identity(self.registered_cameras)
@@ -690,10 +722,10 @@ class Pipeline:
                     "--out", str(self.out / "stage0")], str(REPO), env, False
         if stage == "stage0_render":
             argv = [self.r1_py, str(STAGE0 / "stage0_render.py"),
-                    "--trace", str(self.out / "stage0" / "stage0_trace.npz"),
+                    "--trace", str(self.stage0),
                     "--video", str(self.video), "--config", str(self.config),
                     "--out", str(self.out / "stage0" / "render")]
-            spatial = self.out / "stage0" / "spatial_assets"
+            spatial = self.stage0.parent / "spatial_assets"
             if spatial.is_dir():
                 argv += ["--package", str(spatial)]
             return argv, str(REPO), env, False
@@ -757,7 +789,7 @@ class Pipeline:
             return
         current_hash = f"{sha256_file(self.video)}  {self.video}\n"
         marker = self.out / "source.sha256"
-        if marker.is_file() and marker.read_text() != current_hash:
+        if marker.is_file() and marker.read_text().partition("  ")[0] != current_hash.partition("  ")[0]:
             raise SystemExit("The run directory already belongs to another source video")
         self.out.mkdir(parents=True, exist_ok=True)
         marker.write_text(current_hash)
@@ -774,13 +806,13 @@ class Pipeline:
                 raise SystemExit(f"--register-cache {spec}: stage inputs are not available/complete")
             identity = identity_key(plan["identity_payload"])
             produced_dir = Path(produced).resolve()
-            if stage in ("vidihand2", "register"):
+            if stage in ("ef3r", "vidihand2", "ras_map", "ras_mainv3", "register"):
                 receipt = self._load_json(produced_dir.parent / ".pipeline" / f"{stage}.identity.json", {})
                 outputs = [produced_dir / path.name for path in plan["key_outputs"]]
                 if (receipt.get("identity") != identity or not all(path.is_file() for path in outputs)
                         or receipt.get("outputs") != self._record_outputs(outputs)):
                     raise SystemExit(f"--register-cache {spec}: outputs or stage identity do not match")
-            files = {p.relative_to(produced_dir).as_posix(): file_identity(p)
+            files = {p.relative_to(produced_dir).as_posix(): file_identity(p, strong=(stage, p.name) in (("ef3r", "inference_output.pt"), ("ras_map", "ras_raw.npz")))
                      for p in sorted(produced_dir.rglob("*")) if p.is_file()}
             if stage == "physics":
                 files = {rel: recorded for rel, recorded in files.items()
@@ -801,18 +833,88 @@ class Pipeline:
             print(f"[cache] registered {stage} identity {identity[:16]}… from {produced_dir} "
                   f"({len(files)} files)")
 
+    def _audit_hands(self, checkpoint, stage):
+        """A producer, a restored cache and a directly selected consumer share one receipt."""
+        hand_run = self.out if stage in ("ef3r", "vidihand2", "register") else self.agent2_run
+        trace = self.out / "stage0/stage0_trace.npz" if stage == "stage0_trace" else self.stage0
+        check_key = (hand_run, checkpoint, trace if checkpoint in ("stage0", "windows") else None)
+        if check_key in self.checked_hand_inputs:
+            return True
+        out = self.pipeline_dir / "hand_checks"
+        command = [os.environ.get("EF3R_PY") or self.r1_py, str(HAND / "handoff_checks.py"),
+                   "--stage", checkpoint, "--run", str(hand_run), "--video", str(self.video),
+                   "--hand-source", self.args.hand_source, "--report-dir", str(out)]
+        if self.hand_reference is not None:
+            command += ["--reference", str(self.hand_reference)]
+        if checkpoint in ("stage0", "windows"):
+            command += ["--trace", str(trace)]
+        if checkpoint == "windows" or (checkpoint == "stage0" and self.windows.is_file()):
+            command += ["--windows", str(self.windows)]
+        receipt = out / (checkpoint + ".json")
+        receipt.unlink(missing_ok=True)
+        try:
+            code = self._run("check_" + checkpoint, command)
+        except OSError as exc:
+            self.status[stage] = {"state": "failed", "checkpoint": checkpoint, "reason": str(exc)}
+            return False
+        report = self._load_json(receipt, {})
+        if receipt.is_file():
+            self.hand_checks[checkpoint] = str(receipt)
+        if code or report.get("status") != "passed":
+            self.status.pop("check_" + checkpoint, None)
+            self.status[stage] = {"state": "blocked" if report.get("status") == "blocked" else "failed",
+                                  "checkpoint": report.get("first_failed_stage", checkpoint),
+                                  "reason": report.get("reason", f"hand check exited {code}")}
+            return False
+        self.checked_hand_inputs.add(check_key)
+        return True
+
     def run(self):
         prior_merge = self._load_json(self._identity_file("merge_pair"), {})
-        if not self.handoff and "stage0" in prior_merge.get("inputs", {}).get("windows_refs", {}):
+        bound_hands = (self.hand_source_file.exists() or self.hand_reference is not None or self.args.agent2_run is not None
+                       or any((self.agent2_run / name).is_dir() for name in ("ef3r", "vidihand2", "registration"))
+                       or bool({"register", "vidihand2", "ef3r"} & set(self.args.stages or STAGES)))
+        if not bound_hands and not self.handoff and "stage0" in prior_merge.get("inputs", {}).get("windows_refs", {}):
             raise SystemExit("This run contains a Stage 0 handoff; supply its inputs or use a fresh directory")
         self.check_source_video()
+        if bound_hands:
+            self.pipeline_dir.mkdir(parents=True, exist_ok=True)
+            binding = {"run": os.path.relpath(self.agent2_run, self.out)}
+            if self.hand_reference is not None:
+                binding.update(reference=os.path.relpath(self.hand_reference, self.out),
+                               reference_sha256=sha256_file(self.hand_reference))
+            self.hand_source_file.write_text(json.dumps(binding) + "\n")
         selected = [s for s in STAGES if not self.args.stages or s in self.args.stages]
         if self.args.hand_source == "egofound3r":
             selected = [s for s in selected if s != "vidihand2"]
         unknown = set(self.args.stages or []) - set(STAGES)
         if unknown:
             raise SystemExit(f"unknown stages: {sorted(unknown)}; known: {STAGES}")
+        raw_stages = {"ef3r": "contacts", "vidihand2": "observation", "register": "registration"}
+        downstream = ("merge_pair", "physics", "audit", "compose", "report")
         for stage in selected:
+            if bound_hands and stage in downstream:
+                self.handoff = True
+                if stage != "merge_pair" and self.package is not None and self.package != self.out / "pair":
+                    self.status[stage] = {"state": "failed", "reason": "original-video execution must use the newly checked pair in this run"}
+                    break
+            if stage in ("stage0_trace", "stage0_render", *downstream) and bound_hands:
+                if self.video is None:
+                    self.status[stage] = {"state": "blocked", "reason": "original-video handoff requires --video"}
+                    continue
+                if self.status.get("register", {}).get("state") == "blocked":
+                    self.status[stage] = {"state": "blocked", "reason": "Agent 2 world registration blocked"}
+                    continue
+                required = ("registration" if stage == "stage0_trace" else
+                            "stage0" if stage == "stage0_render" else "windows")
+                if not self._audit_hands(required, stage):
+                    break
+                if self.registered_cameras is not None:
+                    checked_camera = self.agent2_run / "registration/registered_cameras.npz"
+                    if not self.registered_cameras.is_file() or sha256_file(self.registered_cameras) != sha256_file(checked_camera):
+                        self.status[stage] = {"state": "failed", "checkpoint": "registration",
+                                              "reason": "supplied registered camera differs from the audited world frame"}
+                        break
             if stage == "register" and self.status.get("vidihand2", {}).get("state") == "blocked":
                 self.status[stage] = {"state": "blocked", "reason": "ViDiHand2 observations unavailable"}
                 continue
@@ -844,6 +946,11 @@ class Pipeline:
                 self.status[stage] = {"state": "blocked", "reason": reason}
                 print(f"[{stage}] BLOCKED: {reason}")
                 continue
+            input_check = {"vidihand2": "contacts", "register": (
+                "observation" if self.args.hand_source == "vidihand2" else "contacts")}.get(stage)
+            if input_check and not self._audit_hands(input_check, stage):
+                break
+            output_check = raw_stages.get(stage) or ("stage0" if bound_hands and stage == "stage0_trace" else None)
             identity = identity_key(plan["identity_payload"])
             matched = self._existing_identity(stage, identity)
             if self.handoff and stage in ("merge_pair", "physics", "audit", "compose", "report"):
@@ -855,19 +962,25 @@ class Pipeline:
                 if (matched or any(path.exists() for path in plan["key_outputs"])) and not (matched and complete):
                     self.status[stage] = {"state": "failed", "reason": "stale or incomplete handoff run; use a fresh output directory"}
                     break
-            strict_resume = (stage in ("ras_map", "ras_mainv3", "vidihand2", "register")
+            strict_resume = (bound_hands and stage in ("stage0_trace", "stage0_render")
+                             or stage in ("ras_map", "ras_mainv3", "vidihand2", "register")
                              or stage in ("physics", "audit", "compose", "report")
                              and (self.registered_cameras is not None or self.source_cameras is not None
                                   or "head-camera-track" in parse_runner_args(self.runner_args)))
             if matched and strict_resume:
                 recorded = self._load_json(self._identity_file(stage), {}).get("outputs", {})
-                matched = all(path.is_file() and file_identity(path) == recorded.get(path.name)
+                checked = self._record_outputs(plan["key_outputs"])
+                matched = all(path.name in checked and checked[path.name] == recorded.get(path.name)
                               for path in plan["key_outputs"])
             if matched:
+                if output_check and not self._audit_hands(output_check, stage):
+                    break
                 self.status[stage] = {"state": "skipped_identity_match", "identity": identity}
                 print(f"[{stage}] SKIP: identity matches ({identity[:16]}…)")
                 continue
             if not strict_resume and all(path.is_file() for path in plan["key_outputs"]):
+                if output_check and not self._audit_hands(output_check, stage):
+                    break
                 self.status[stage] = {"state": "skipped_preexisting",
                                       "note": "outputs exist but no matching identity record; "
                                               "treated like run_video_to_r1.sh existence checks",
@@ -878,6 +991,8 @@ class Pipeline:
             if entry is not None:
                 ok, message = self._restore_from_cache(stage, entry)
                 if ok:
+                    if output_check and not self._audit_hands(output_check, stage):
+                        break
                     self.status[stage] = {"state": "restored_from_cache", "identity": identity,
                                           "note": message}
                     print(f"[{stage}] CACHE HIT {identity[:16]}…: {message}")
@@ -909,12 +1024,22 @@ class Pipeline:
                 recorded.append(find_physics_trace(self.out / "physics")
                                 or self.out / "physics" / "multicontact_trace.npz")
             outputs = self._record_outputs(recorded)
+            # Record the actual producer before opening its legacy payload in the numerical audit.
             self._write_identity(stage, plan, identity, outputs, "produced by this pipeline run")
+            if output_check and not self._audit_hands(output_check, stage):
+                self._identity_file(stage).unlink(missing_ok=True)
+                break
             self.status[stage] = {"state": "ran", "identity": identity,
                                   "outputs": sorted(outputs)}
         blocked = [name for name, info in self.status.items() if info["state"] == "blocked"]
         failed = [name for name, info in self.status.items() if info["state"] == "failed"]
+        if failed or blocked:
+            cause = failed[-1] if failed else blocked[-1]
+            for name in selected:
+                self.status.setdefault(name, {"state": "not_run", "reason": f"{cause} {self.status[cause]['state']}"})
         summary = {"pipeline_version": PIPELINE_VERSION, "stages": self.status,
+                   "agent2_handoff": {"source": "original_video" if bound_hands else "external_or_frozen",
+                                      "checks": self.hand_checks},
                    "run_identity": None if failed else self._run_identity(selected),
                    "cache_index": str(self.cache_index_path),
                    "blocked": blocked, "failed": failed}
@@ -942,6 +1067,9 @@ def main():
     parser.add_argument("--video", type=Path, help="original source video (optional for "
                         "partial resumes that start from an existing pair package)")
     parser.add_argument("--out", type=Path, required=True, help="run directory")
+    parser.add_argument("--hand-reference", type=Path, help="Independent same-source OpenPose hands in camera metres (optional)")
+    parser.add_argument("--agent2-run", type=Path,
+                        help="Use this completed original-video Agent 2 run to audit downstream Stage 0 and contact windows")
     parser.add_argument("--hand-source", choices=("vidihand2", "egofound3r"),
                         default="vidihand2", help="hand 3D provider for original-video registration")
     parser.add_argument("--config", type=Path, help="sample input configuration JSON "

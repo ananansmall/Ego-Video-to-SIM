@@ -581,7 +581,9 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
                     trend_start_radius=0.0, trend_discontinuity_mm=30.0,
                     window_replan_mm=0.0, window_replan_len=0, window_replan_max=0,
                     window_replan_score_w=1.0, same_branch_radius=0.0, body_clearance=None,
-                    head_reference=None, head_weights=(1.4, .55, 6., 6., .35), torso_yaw_weight=0.):
+                    head_reference=None, head_weights=(1.4, .55, 6., 6., .35), torso_yaw_weight=0., freeze_base_offsets=False,
+                    object_gaze_targets=None, gaze_frustum=False, trajectory_seed=None, torso_reference=None,
+                    pin_initial_state=False):
     """全身 IK: 每帧把 [底盘 x, y, yaw + 臂 6 关节] 放进**同一个**有界最小二乘。
 
     动机 (解耦方案的根因): 之前底盘按启发式跟随、臂关节逐帧解耦, 当手转动范围大时
@@ -623,9 +625,24 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
     rows get posture leeway.
     """
     from scipy.optimize import least_squares
+
+    def fit_variables(residual, seed_x, *, bounds, **options):
+        if not freeze_base_offsets:
+            return least_squares(residual, seed_x, bounds=bounds, **options).x
+        # Follow the fixed route at the closest base position reachable this row.
+        # A constant station still has zero offset. A retimed route may need to catch up.
+        lo, hi = bounds
+        base_offset = np.clip(0., lo[:3], hi[:3])
+        q = least_squares(lambda arm: residual(np.r_[base_offset, arm]), seed_x[3:],
+                          bounds=(lo[3:], hi[3:]), **options).x
+        return np.r_[base_offset, q]
     N = len(pad_p)
     nj = len(lim)                          # 关节 DOF (臂 6; 躯干扩展后 10)
     nX = 3 + nj                            # 决策变量 [dx,dy,yaw] + nj 关节
+    if torso_reference is not None:
+        torso_reference = np.asarray(torso_reference, float)
+        if nj < 10 or torso_reference.shape != (N, 4) or not np.isfinite(torso_reference).all():
+            raise ValueError("torso_reference must contain four finite torso joints per IK row")
     if secondary_tgt is not None and len(secondary_tgt) != N:
         raise ValueError("secondary_tgt must align with the primary pose rows")
     if secondary_tgt is not None:
@@ -714,6 +731,13 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
         if (head_reference.shape != (N, 5) or head_weights.shape != (5,)
                 or np.any(~np.isfinite(head_weights)) or np.any(head_weights < 0.)):
             raise ValueError("Expected a head target and nonnegative yaw/pitch/XYZ weights")
+    if object_gaze_targets is not None:
+        from r1_head_view import outside_view
+        object_gaze_targets = np.asarray(object_gaze_targets, dtype=float)
+        if (object_gaze_targets.shape != (N, 3) or not np.all(
+                np.isfinite(object_gaze_targets).all(axis=1) | np.isnan(object_gaze_targets).all(axis=1))):
+            raise ValueError("Expected one world-space object center or an all-NaN unused target per row")
+    if head_reference is not None or object_gaze_targets is not None:
         head_link = robot.find_link_by_name("zed_link")
         if head_link is None:
             raise ValueError("Head supervision requires the R1 zed_link")
@@ -734,6 +758,10 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
         initial_seed = np.asarray(initial_seed, dtype=float)
         if initial_seed.shape != (nX,) or not np.isfinite(initial_seed).all():
             raise ValueError(f"initial_seed must contain {nX} finite values")
+    if trajectory_seed is not None:
+        trajectory_seed = np.asarray(trajectory_seed, dtype=float)
+        if trajectory_seed.shape != (N, nX) or not np.isfinite(trajectory_seed).all():
+            raise ValueError("trajectory_seed must match the finite WBC decision track")
     rng = np.random.default_rng(seed)
     base = np.zeros((N, 3)); arm = np.zeros((N, nj))
     pos_err = np.zeros(N); ori_err = np.zeros(N)
@@ -879,9 +907,9 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
             # the solver a genuine soft-constraint path for the posture preference.
             # soft_env: 包络只是偏好, 求解域仍是 frame_bounds 的 URDF 限位∩步长窗。
             inset = 0. if optimize_continuity else 1e-4
-            return least_squares(resid, np.clip(seed_x, blo + inset, bhi - inset),
+            return fit_variables(resid, np.clip(seed_x, blo + inset, bhi - inset),
                                  bounds=(blo, bhi), method="trf", xtol=1e-8, ftol=1e-8,
-                                 max_nfev=nfev, diff_step=diff_step).x
+                                 max_nfev=nfev, diff_step=diff_step)
 
         # WBC vector is [base x/y/yaw, arm 1..6, torso 1..4].
         qlo, qhi = blo[torso], bhi[torso]
@@ -900,9 +928,9 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
         # 归一化产出的 unit 可能越出 [0,1], 由下方 least_squares bounds clip 裁回起点; decode
         # 恒等于最下 least_squares 的 decode(y) (同一 low/high/span), 故优化目标不受影响。
 
-        y = least_squares(lambda y: resid(decode(y)), np.clip(seed_x, lower, upper),
+        y = fit_variables(lambda y: resid(decode(y)), np.clip(seed_x, lower, upper),
                           bounds=(lower, upper), method="trf", xtol=1e-8, ftol=1e-8,
-                          max_nfev=nfev, diff_step=diff_step).x
+                          max_nfev=nfev, diff_step=diff_step)
         return decode(y)
 
     def solve_best(k, prev, relax=False, trend_start=None):
@@ -938,6 +966,8 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
                          w_base * np.array([x[0], x[1]]),
                          w_limit * limit_barrier(x[3:3+nj]),
                          w_posture * (x[3:3+nj] - q_pref)]
+                if torso_reference is not None:
+                    parts.append(w_cont * (x[9:13] - torso_reference[k]))
                 if head_reference is not None and np.isfinite(head_reference[k]).any():
                     pose = head_link.get_entity_pose().to_transformation_matrix()
                     forward = pose[:3, 2]
@@ -947,6 +977,13 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
                     delta[:2] = np.arctan2(np.sin(delta[:2]), np.cos(delta[:2]))
                     mask = np.isfinite(head_reference[k])
                     parts.append(head_weights[mask] * delta[mask])
+                elif object_gaze_targets is not None and np.isfinite(object_gaze_targets[k, 0]):
+                    # Same optical axis and direction cost as Stage 0 contact-station search.
+                    pose = head_link.get_entity_pose().to_transformation_matrix()
+                    ray = object_gaze_targets[k] - pose[:3, 3]
+                    direction = ray / max(np.linalg.norm(ray), 1e-9)
+                    error = outside_view(pose[:3, :3].T @ direction) if gaze_frustum else pose[:3, 2] - direction
+                    parts.append(3. * error)
                 if torso_yaw_weight:
                     # Increasing cost at large torso yaw makes a base turn
                     # preferable to a near-180-degree counter-rotation.
@@ -1040,6 +1077,10 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
                 best_s, best, best_pair = s, x, (pe, oe)
             return pe, oe
 
+        if trajectory_seed is not None:
+            pe, oe = _try(trajectory_seed[k], max_nfev)
+            if pe < 1.0 and oe < 1.0:
+                return best, best_pair
         if prev is not None:
             pe, oe = _try(prev, max_nfev)                      # 热启动
             # round11 连续求解: 趋势锚定 warm start —— 前几帧位移方向一致时,
@@ -1092,9 +1133,9 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
                 parts = [w_pos * (p - p0), w_ori * (R - R0).reshape(-1)]
                 parts.append(np.array([w_yaw * x[2]]) if use_yaw else np.zeros(1))
                 return np.concatenate(parts)
-            x = least_squares(resid_e, np.clip(s0, blo + 1e-4, bhi - 1e-4), bounds=(blo, bhi),
+            x = fit_variables(resid_e, np.clip(s0, blo + 1e-4, bhi - 1e-4), bounds=(blo, bhi),
                               method="trf", xtol=1e-8, ftol=1e-8, max_nfev=max_nfev,
-                              diff_step=diff_step).x
+                              diff_step=diff_step)
             pe, oe, _op = eval_x(x, k)
             if pe < best_pe:
                 best_pe, best = pe, x
@@ -1112,8 +1153,14 @@ def solve_wbc_track(robot, side, sel, lim, ref_dx, ref_dy, tgt, pad_p,
         _, _oe, _op = eval_x(_x, k)
         return _x, (_pe, _oe)
 
-    x0, (pos_err[0], ori_err[0]) = solve_best(0, initial_state)
-    if torso_pitch_relax and pos_err[0] > relax_pitch_thr_mm:
+    if pin_initial_state:
+        x0 = np.asarray(initial_state, dtype=float)
+        if x0.shape != (nX,) or not np.isfinite(x0).all() or np.any(x0[3:] < lim[:,0]-1e-9) or np.any(x0[3:] > lim[:,1]+1e-9):
+            raise ValueError("Pinned startup must match the finite mechanical decision space")
+        pos_err[0], ori_err[0], _ = eval_x(x0, 0)
+    else:
+        x0, (pos_err[0], ori_err[0]) = solve_best(0, initial_state)
+    if not pin_initial_state and torso_pitch_relax and pos_err[0] > relax_pitch_thr_mm:
         x0r, (pe0, oe0) = solve_best(0, initial_state, relax=True)
         if pe0 < pos_err[0] - 1.0:
             x0, pos_err[0], ori_err[0] = x0r, pe0, oe0
@@ -1708,9 +1755,9 @@ def grasp_width_for_object(thin_m, squeeze=GRIP_SQUEEZE):
 
 
 def mano_gripper_pose(wrist, f1, f2, side="right", off_scale=1.0):
-    """MANO 三点 (腕 j0 / 拇指尖 j4 / 食指尖 j8) -> (夹爪位置, 旋转, 指关节行程)。
+    """按语义传入三点（腕、拇指尖、食指尖） -> (夹爪位置, 旋转, 指关节行程)。
 
-    Gram-Schmidt 构造 (与上游一致): X = 腕->指尖中点 (指向), Y = 拇指->食指在 X
+    此实现采用 Gram-Schmidt 构造: X = 腕->指尖中点 (指向), Y = 拇指->食指在 X
     垂面内的分量 (开合), Z = X×Y; 再按夹爪几何的 Y 符号纠正。位置取「指尖中点」
     而非手腕 —— 两指指尖与 MANO 指尖重合, gripper_link 落在指尖后方 37mm。
 

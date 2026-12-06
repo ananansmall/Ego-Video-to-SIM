@@ -1,0 +1,10 @@
+--- a/pipeline/agent3/stage2/replay_multicontact.py
++++ b/pipeline/agent3/stage2/replay_multicontact.py
+@@ -2069,6 +2069,7 @@
+             carry_joint_map = {joint.get_name(): j for j, joint in enumerate(carry_robot.get_active_joints())}
+             carry_arm = [carry_joint_map[joints[j].get_name()] for j in arm]
+             carry_options = dict(solve_options)
++            carry_options["progressive_body_motion"] = args.progressive_motion
+             carry_options.pop("initial_seed", None)
+             carry_options["ref_yaw"] = carry_base[:, 2]
+             carry_options["initial_state"] = np.r_[

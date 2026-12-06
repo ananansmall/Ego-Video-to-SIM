@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from replay_multicontact import lrt, rg
+from contact_replay_policy import locked_xy_drift_mm
 
 
 def p95(v):
@@ -17,6 +18,9 @@ def p95(v):
 
 
 def pose_error(actual, target):
+    # A single-hand replay legitimately has no verified poses for its other hand.
+    if len(actual) == len(target) == 0:
+        return np.empty(0), np.empty(0)
     return (np.linalg.norm(actual[:, :3, 3]-target[:, :3, 3], axis=1)*1000,
             np.rad2deg(Rotation.from_matrix(actual[:, :3, :3] @ target[:, :3, :3].transpose(0,2,1)).magnitude()))
 
@@ -77,6 +81,10 @@ def audit(package, out):
     pair = np.load(pair_path, allow_pickle=False)
     data = np.load(out/"multicontact_trace.npz", allow_pickle=False)
     verdict = json.loads((out/"verdict.json").read_text())
+    source_support_ids = data["support_ids"]
+    support_ids = source_support_ids.copy()
+    for row, support in verdict.get("effective_support_overrides", {}).items():
+        support_ids[int(row)] = support
     frames = data["source_frames"]
     reference_rows = replay_source_rows(data, pair["src_frames"])
     terminal = np.arange(len(frames)) >= len(pair["src_frames"])
@@ -109,7 +117,7 @@ def audit(package, out):
                 held_support_impulse_ns=data["held_support_impulse"],
                 support_only_steps=data["support_only_substeps"], physics_steps=steps,
                 release_authorized=data["authorized_release"], measured_opening=data["measured_opening"],
-                support_id=data["support_ids"], robot_support_collision_steps=data["support_collision_substeps"],
+                support_id=support_ids, robot_support_collision_steps=data["support_collision_substeps"],
                 left_release_authorized=data["authorized_release_left"],
                 left_measured_opening=data["measured_opening_left"])
     base_gate = {}
@@ -129,9 +137,20 @@ def audit(package, out):
             base_yaw_error_to_issued_deg=np.abs(np.rad2deg(
                 np.arctan2(np.sin(yaw_error), np.cos(yaw_error)))),
         )
+        if "transport_lock_rows" in data:
+            locked = data["transport_lock_rows"]
+            for label, series in (("issued", issued), ("measured", base)):
+                drift = locked_xy_drift_mm(series, locked)
+                cols[f"locked_{label}_xy_drift_mm"] = drift
+                if locked.any():
+                    peak = int(np.nanargmax(drift))
+                    base_gate[f"locked_{label}_xy_drift"] = dict(
+                        max_mm=float(drift[peak]), source_frame=int(frames[peak]))
         for field, label in (("transport_lock_rows", "transport_locked"),
                              ("seat_hold_rows", "seat_hold"),
-                             ("premature_transport_rows", "unreleased_plan_motion")):
+                             ("premature_transport_rows", "unreleased_plan_motion"),
+                             ("unauthorized_issued_transport_rows", "unreleased_issued_motion"),
+                             ("unauthorized_measured_transport_rows", "unreleased_measured_motion")):
             if field not in data:
                 continue
             mask = data[field]
@@ -145,11 +164,18 @@ def audit(package, out):
                 k = rows[np.argmax(cols[metric][rows])]
                 peaks[metric] = dict(value=float(cols[metric][k]), source_frame=int(frames[k]))
             base_gate[label] = dict(frames=int(mask.sum()), peaks=peaks)
+    if verdict.get("effective_support_overrides"):
+        cols["source_support_id"] = source_support_ids
     for field in ("base_settled", "base_arrival_delayed_frames", "origin_support_ids",
                   "object_clearance_mm", "carry_permitted_rows", "transport_confirmed_rows",
-                  "placement_active_rows", "release_drive_rows", "carry_lift_correction_mm"):
+                  "placement_active_rows", "release_drive_rows", "release_execute_authorized",
+                  "release_jaw_request_m", "release_stable_steps", "carry_lift_correction_mm"):
         if field in data:
             cols[field] = data[field]
+    for field in ("release_jaw_targets_m", "release_jaw_measured_m"):
+        if field in data:
+            for jaw in range(2):
+                cols[f"{field[:-2]}_{jaw + 1}_m"] = data[field][:, jaw]
     all_wrists = {}
     for side in ("right", "left"):
         right = side == "right"
@@ -205,7 +231,7 @@ def audit(package, out):
     loads = data["support_impulse_by_name"]
     lookup = {name: k for k,name in enumerate(support_names)}
     active_load = np.array([loads[lookup[name], i] if name in lookup else 0.
-                            for i,name in enumerate(data["support_ids"])])
+                            for i,name in enumerate(support_ids)])
     cols["active_support_impulse_ns"] = active_load
     cols["ground_contact_steps"] = data["ground_contact_substeps"] if "ground_contact_substeps" in data else np.zeros(n,int)
     for event in data["release_event_indices"]:
@@ -214,7 +240,7 @@ def audit(package, out):
         clear = np.flatnonzero(data["withdrawal_clear"][event:bound])+event
         opened = np.flatnonzero(data["measured_opening"][event:bound])+event
         back = slice(max(0,int(event)-2),int(event)+1)
-        this = dict(support=str(data["support_ids"][event]), authorize=int(frames[event]),
+        this = dict(support=str(support_ids[event]), authorize=int(frames[event]),
                     measurable_preopening_source_frames=frames[back].tolist(),
                     simultaneous_held_load_ns=data["held_support_impulse"][back].tolist(),
                     bilateral_steps_at_authorization=int(data["bilateral_substeps"][event]),
@@ -222,11 +248,12 @@ def audit(package, out):
         if len(clear):
             start = clear[0]
             end = start
-            while end < bound and data["support_only_substeps"][end] == steps[end] and data["support_ids"][end] == this["support"]:
+            while end < bound and data["support_only_substeps"][end] == steps[end] and support_ids[end] == this["support"]:
                 end += 1
             xy = object_pose[start:end,:2,3]
             if len(xy):
-                requested = pair["T_world_object"][reference_rows[end-1]]
+                reference = end-1 if source_support_ids[end-1] == this["support"] else event
+                requested = pair["T_world_object"][reference_rows[reference]]
                 vertical_axis = int(np.argmax(np.abs(requested[2,:3])))
                 pitch = abs(object_pose[end-1,2,vertical_axis])
                 final_rotation_error = Rotation.from_matrix(object_pose[end-1,:3,:3]@requested[:3,:3].T)

@@ -62,7 +62,7 @@ def main():
     import torch
 
     ef = torch.load(args.ef3r, map_location='cpu', weights_only=True)
-    video_sha256 = verify_source_video(args.video, ef)
+    video_sha256 = verify_source_video(args.video, ef, args.ef3r)
     ef_frames = np.asarray(ef['source_frame_indices'], dtype=int)
     ef_extrinsics = np.asarray(ef['camera_pose_metric_full'], dtype=float)
     ef_valid = np.asarray(ef['camera_pose_metric_valid_full'], dtype=bool)

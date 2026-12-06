@@ -1,0 +1,7 @@
+# CPU checks for the published examples on Linux, Python 3.10.
+numpy==1.26.4
+scipy==1.15.3
+trimesh==5.1.0
+Pillow==11.3.0
+opencv-python-headless==4.9.0.80
+h5py==3.16.0

@@ -24,14 +24,14 @@ import os
 import sys
 
 import numpy as np
-import h5py
-import cv2
 import sapien.core as sapien
 
 _SCRIPT_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../..'))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, os.path.join(_SCRIPT_DIR, "compat"))
 
+sys.path.insert(0, os.path.abspath(os.path.join(_SCRIPT_DIR, "..", "pipeline", "shared")))
+from episode_hdf5 import encode_jpg, write_hdf5
 import robotwin_r1_duck_grasp as G  # noqa: E402
 
 # ---- 统一入口: 给定 --task 时所有 episode 走 pipeline.run_episode ----
@@ -62,11 +62,6 @@ def quat_wxyz(pose):
     """sapien.Pose -> [x,y,z, qw,qx,qy,qz]"""
     return np.concatenate([pose.p, pose.q]).astype(np.float32)
 
-
-def encode_jpg(rgb):
-    """RGB uint8 -> JPEG 编码的 uint8 字节数组 (hdf5 vlen uint8 存储)。"""
-    ok, buf = cv2.imencode(".jpg", rgb[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
-    return np.frombuffer(buf.tobytes(), dtype=np.uint8)
 
 
 class Recorder:
@@ -189,25 +184,6 @@ class Recorder:
         }
         return out
 
-
-def write_hdf5(path, data, vision, meta):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with h5py.File(path, "w") as f:
-        for key, arr in data.items():
-            f.create_dataset(key, data=arr)
-        for cam, v in vision.items():
-            g = f.create_group(f"vision/{cam}")
-            dt = h5py.vlen_dtype(np.dtype("uint8"))
-            g.create_dataset("colors", data=np.array(v["colors"], dtype=object), dtype=dt)
-            g.create_dataset("intrinsic_matrix", data=np.asarray(v["intrinsic"], dtype=np.float32))
-            g.create_dataset("extrinsics_matrix", data=np.asarray(v["extrinsic"], dtype=np.float32))
-            g.create_dataset("shape", data=np.array(v["shape"], dtype=np.int32))
-        ai = f.create_group("additional_info")
-        ai.create_dataset("frequency", data=np.int32(meta["frequency"]))
-        ai.create_dataset("instructions", data=meta["instruction"])
-        f.create_dataset("data_format_version", data="robotwin-r1-v1.0")
-        f.attrs["source"] = meta["source"]
-        f.attrs["robot"] = "Galaxea_R1"
 
 
 def main():

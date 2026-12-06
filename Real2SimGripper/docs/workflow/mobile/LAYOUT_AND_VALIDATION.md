@@ -1,5 +1,7 @@
 # Real2SimGripper 目录布局与五样本验收
 
+当前部署从[安装指南](../../INSTALL.md)与[交接契约](../agent_handoffs.md)开始。本页的相邻运行目录、早期脚本名和旧报告路径按当时布局保留，部分资产只随历史归档交付。
+
 正式工程是 dgx56 的 /cto_studio/linzhengan/3d_ws/Real2SimGripper。运行和复现在此目录进行。历史目录占用保留用于解释产物来源。
 
 ## 仓库与 Agent 1 的实际调用关系

@@ -1,0 +1,88 @@
+--- a/pipeline/agent3/stage2/replay_multicontact.py
++++ b/pipeline/agent3/stage2/replay_multicontact.py
+@@ -391,6 +391,8 @@
+     parser.add_argument("--config", type=Path, default=None,
+                         help="Frozen shared Stage 2 policy JSON (round4/shared_stage2_config.json). "
+                              "Only shared thresholds live here; per-sample geometry stays in the pair's geometry.json.")
++    parser.add_argument("--coordinate-release-arms", action="store_true",
++                        help="Approach the planned release with a 1 s gaze ramp, preserving both wrist targets")
+     args = parser.parse_args()
+     if args.carry_corridor and args.carry_path != "source":
+         parser.error("--carry-corridor requires --carry-path source")
+@@ -420,6 +422,7 @@
+         probe_args.carry_corridor = False
+         probe_args.smooth_lift = False
+         probe_args.auto_grasp = False
++        probe_args.coordinate_release_arms = False
+         probe_args.pink_acquire_ik = False
+         if args.head_camera_track is not None:
+             probe_args.no_head_ik = True
+@@ -1230,6 +1233,12 @@
+     for joint, value in zip(joints, q):
+         joint.set_drive_target(float(value))
+ 
++    coordination = None
++    if args.coordinate_release_arms:
++        from release_arm_coordination import ReleaseArmCoordination
++        coordination_axes = list(arm) + [j for j in left if j not in arm]
++        coordination = ReleaseArmCoordination(joints, coordination_axes, q[coordination_axes])
++
+     steps = np.diff(np.floor(np.arange(n+1)*250/playback_fps).astype(int))
+     # Explicit source intention, with unchanged physical support qualification.
+     gate_targets = targets
+@@ -2773,6 +2782,20 @@
+             joints[j].set_drive_target(desired_width)
+         executed_grip[i] = desired_width
+         release_jaw_targets[i] = desired_width
++        drive_axes, drive_start, drive_delta = arm, previous_arm, arm_delta
++        if coordination is not None:
++            nominal = np.r_[issued_arm[i], q[left]] if len(arm) == 10 else issued_arm[i]
++            destination = carry_release_row
++            if destination < 0 and lifted_this_grasp and right_holding:
++                destination = next((k for k in sorted(requested_open) if k >= i), -1)
++            remaining = (max(0, destination - i) / playback_fps
++                         if i and destination >= 0 and right_holding and lifted_this_grasp else np.inf)
++            coordinated_start, drive_end = coordination.command(
++                nominal, issued_base[i] + base_offset, actual_object[i-1,:3,3] if i else reference[0,:3,3],
++                remaining, substeps/250., arm_bound, 1.875 if lift_transition else 1.)
++            if coordination.started:
++                drive_axes, drive_start = coordination_axes, coordinated_start
++                drive_delta = drive_end - drive_start
+         for sub in range(int(substeps)):
+             u = (sub+1)/substeps
+             if lift_transition:
+@@ -2780,9 +2803,9 @@
+                 derivative = 30.*u*u*(1.-u)**2
+             else:
+                 progress, derivative = u, 1.
+-            arm_velocity = arm_delta*250/substeps*derivative
++            arm_velocity = drive_delta*250/substeps*derivative
+             base_velocity = base_delta*250/substeps*derivative
+-            for j, value, velocity in zip(arm, previous_arm + arm_delta*progress, arm_velocity):
++            for j, value, velocity in zip(drive_axes, drive_start + drive_delta*progress, arm_velocity):
+                 joints[j].set_drive_target(float(value))
+                 joints[j].set_drive_velocity_target(float(velocity))
+             for j, value, velocity in zip(planar, previous_base+base_delta*progress+base_offset,
+@@ -3012,6 +3035,13 @@
+             post_release_grasp_pending = False
+         commanded_width = desired_width
+ 
++    coordination_trace = {}
++    if coordination is not None:
++        commands = np.asarray(coordination.commands)
++        coordination_trace = dict(coordination_joint_indices=np.asarray(coordination_axes),
++                                  coordination_commands_rad=commands, coordination_level=coordination.levels,
++                                  nominal_arm_targets=issued_arm.copy())
++        issued_arm[:] = commands[:, :len(arm)]
+     if pink_worker is not None:
+         pink_worker.close()
+ 
+@@ -3181,7 +3211,7 @@
+     if terminal_rows:
+         source_time_frames[original_count:] = frames[original_count - 1] + (
+             np.arange(1, terminal_rows + 1) / (terminal_rows + 1))
+-    np.savez_compressed(out/"multicontact_trace.npz",
++    np.savez_compressed(out/"multicontact_trace.npz", **coordination_trace,
+         loaded_pair_sha256=loaded_pair_sha256,
+         head_ik_reference=head_reference, head_measured_pose=measured_head_pose, pink_acquire_rows=pink_calls,
+         base_world_se2=q_actual[:, planar], base_world_se2_target=issued_base+base_offset,

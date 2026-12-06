@@ -1,6 +1,8 @@
 # 什么时候用 test/
 
-五样本正式运行从 [run_mobile_suite.sh](../pipeline/run_mobile_suite.sh) 进入。[调度代码](../pipeline/validate_mobile_suite.py)先调 [Stage 0 运动学预检](../pipeline/agent3/stage0/stage0_render.py)，再用 [video_to_r1.py](../pipeline/video_to_r1.py) 加载冻结 pair，调用 [Stage 2 物理执行器](../pipeline/agent3/stage2/replay_multicontact.py)。Stage 1 重新合并时用 [merge_agile_contact_windows.py](../pipeline/agent3/stage1/merge_agile_contact_windows.py)。
+发布检查从 [run_release_smoke.sh](pipeline/run_release_smoke.sh) 进入，运行方法与依赖见[仓库 README](../README.md#从发布分支开始)。逐项证据写入新建的 `outputs/regression/release-check.*/`，三个上游/执行 Agent 和三个下游 Agent 各用现有测试代码。
+
+五样本正式运行从 [run_mobile_suite.sh](../pipeline/run_mobile_suite.sh) 进入。[调度代码](../pipeline/validate_mobile_suite.py)先调 [Stage 0 运动学预检](../pipeline/agent3/stage0/stage0_render.py)，通过 Stage 1 身份检查后用 [video_to_r1.py](../pipeline/video_to_r1.py) 加载本次执行包，调用 [Stage 2 物理执行器](../pipeline/agent3/stage2/replay_multicontact.py)。显式使用 `--regression-replay` 时加载冻结 pair。Stage 1 重新合并时用 [merge_agile_contact_windows.py](../pipeline/agent3/stage1/merge_agile_contact_windows.py)。
 
 | test 子目录 | 哪种情况下用 | 代表文件 |
 | --- | --- | --- |

@@ -33,8 +33,5 @@ if [[ ! "$jobs" =~ ^[1-9][0-9]*$ || $# -gt 2 ]]; then
     exit 2
 fi
 run_root=${R1_RUN_ROOT:-"$root/outputs"}
-mkdir -p -- "$run_root"
-out=$(mktemp -d -- "$run_root/five.XXXXXXXX")
 export PINK_PYTHON=${PINK_PYTHON:-"$HOME/miniconda3/envs/retargeting/bin/python"}
-printf 'Run output: %s\n' "$out"
-exec "$python" "${suite[@]}" --phase "$phase" --out "$out" --jobs "$jobs" "${replay[@]}"
+exec "$python" "${suite[@]}" --phase "$phase" --run-root "$run_root" --jobs "$jobs" "${replay[@]}"

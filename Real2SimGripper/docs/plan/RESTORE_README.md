@@ -71,7 +71,7 @@ git rev-parse HEAD
 从恢复 ZIP 补入 inputs/frozen/ep4/file-003.mp4 后，可运行 bash pipeline/run_mobile_suite.sh check。
 ## 最终交付与按需恢复模型
 
-网盘交付使用项目恢复 ZIP、已上传的历史归档和 456 实验证据 ZIP。服务器上原有的 85 卷是整目录离线备份。其下载已停止，已传到桌面的部分无需补齐或上传。RAS 的项目修改由 GitHub 版本提供。RAS、Qwen 和其他公开权重在需要从原片重建时按[模型权重清单](../../pipeline/dependencies/requirements-weights.txt)按需获取。桌面 7 和冻结样本检查使用已有的轨迹、场景和运行依赖。
+当前完整交付以[收尾页的三个独立 ZIP](CLOSEOUT.md#从哪里恢复)为准。先前的项目恢复 ZIP、历史归档和 456 实验证据 ZIP 保留各自的版本和用途。服务器上原有的 85 卷是整目录离线备份。其下载已停止，已传到桌面的部分无需补齐或上传。RAS 的项目修改由 GitHub 版本提供。RAS、Qwen 和其他公开权重在需要从原片重建时按[模型权重清单](../../pipeline/dependencies/requirements-weights.txt)按需获取。桌面 7 和冻结样本检查使用已有的轨迹、场景和运行依赖。
 
 ### ViDiHand2
 

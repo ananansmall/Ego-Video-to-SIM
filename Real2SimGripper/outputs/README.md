@@ -2,6 +2,8 @@
 
 安装后的首次桌面回放写入 `examples/tabletop/7/portable-rerun/`。移动五样本批跑按单卡手册设置 R1_RUN_ROOT 后，终端打印 `Run output: …/outputs/regression/five.XXXXXXXX`。复制这一行给出的目录，后续查看该批次，避免与上一次结果混用。历史大视频随恢复包交付；GitHub 内可直接查看[桌面 7 历史视频](../examples/tabletop/7/source_and_sim.mp4)和[发布验收记录](../docs/plan/validation/)。
 
+发布代码的 CPU 检查另存于 `regression/release-check.<运行编号>/`。按文件名前缀找负责 Agent，输入与结果的解释见[本次发布记录](regression/release-20261203/REPORT.md)。五条实际物理对照按[样本与变体](experiments/mobile-iteration-20261203/REPORT.md)保存。
+
 ## 按任务读文件
 
 | 位置（相对五样本批次目录） | 内容 | 能回答的问题 |

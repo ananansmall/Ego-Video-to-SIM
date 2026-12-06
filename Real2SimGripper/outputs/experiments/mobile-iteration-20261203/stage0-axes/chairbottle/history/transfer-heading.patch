@@ -1,0 +1,22 @@
+--- a/pipeline/agent3/stage0/station_search.py
++++ b/pipeline/agent3/stage0/station_search.py
+@@ -113,6 +113,10 @@
+     src_dir = np.column_stack([np.cos(head_ref[:, 1])*np.cos(head_ref[:, 0]),
+                                np.cos(head_ref[:, 1])*np.sin(head_ref[:, 0]), np.sin(head_ref[:, 1])])
+     lo, hi = limits.T
++    transfer = np.zeros(len(frames), dtype=bool)
++    for (_, previous_windows), (_, next_windows) in zip(groups, groups[1:]):
++        transfer[previous_windows[-1][-1] + 1:next_windows[0][0]] = True
++
+     def fit(base, k, initial, bounded=False):
+         robot.set_root_pose(base_pose(*base))
+         lower, upper = lo, hi
+@@ -133,7 +137,7 @@
+                                and abs(local[1]) < local[2]*np.tan(np.deg2rad(68.998/2)))
+                 return dict(pad_mm=float(1000*np.linalg.norm(dp)), pad_deg=float(np.rad2deg(np.linalg.norm(dr))),
+                             gap_mm=1000*gap, in_frustum=in_view)
+-            terms = [45*dp, 3*dr, 3*(head_T[:3, 2]-ray), .6*(head_T[:3, 2]-src_dir[k]),
++            terms = [45*dp, 3*dr, 3*(head_T[:3, 2]-(src_dir[k] if transfer[k] else ray)), .6*(head_T[:3, 2]-src_dir[k]),
+                      [80*min(0., gap-.04)], .25*(joints-initial), .15*(joints-neutral),
+                      2*np.maximum(0., np.abs(torso_pitch(joints[6:9]))-np.deg2rad([12,16,18]))]
+             if left_targets is not None and left_targets[k] is not None:

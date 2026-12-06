@@ -229,7 +229,7 @@ def solve_arm(robot, selected, target, seed, neutral, limits):
     return (*result[:3], source)
 
 def solve_facing_preflight(robot, selected, limits, route, pads, seed, neutral, supports, support_height,
-                           left_targets=None, camera_reference=None):
+                           left_targets=None, camera_reference=None, use_bimanual_pose_budget=False):
     """Keep the route XY, turn the base with the task, and prefer a neutral torso.
 
     With ``left_targets`` (list of (p, R) or None per row), the opposite-hand goals
@@ -264,13 +264,15 @@ def solve_facing_preflight(robot, selected, limits, route, pads, seed, neutral, 
         delta = yaw_reference[k] - yaw_reference[k-1]
         delta = np.arctan2(np.sin(delta), np.cos(delta))
         yaw_reference[k] = yaw_reference[k-1] + np.clip(delta, -yaw_step, yaw_step)
+    # Give a 30 mm miss and a 12 degree miss the same cost unit.
+    orientation_weight = 42. * .030 / np.deg2rad(12.) if use_bimanual_pose_budget else 2.
     base, arm, _, _ = lrt.solve_wbc_track(
         robot, "right", selected, limits, route[:, 0], route[:, 1],
         list(zip(pads[:, :3, 3], pads[:, :3, :3])), pads[:, :3, 3],
         base_pose, bp._gripper_pad_fk, ref_yaw=yaw_reference,
         initial_seed=np.r_[0., 0., 0., seed],
         base_range=1e-8, yaw_max=np.pi, n_local=0, n_rand=0, max_nfev=70, escape_n=0,
-        optimize_continuity=True, w_pos=42., w_ori=2., w_base=.4, w_yaw=.15,
+        optimize_continuity=True, w_pos=42., w_ori=orientation_weight, w_base=.4, w_yaw=.15,
         w_cont=.35, w_bcont=1., w_posture=.15, q_neutral=neutral,
         acceleration_weight=.3, base_step_max=.025, yaw_step_max=3., joint_step_max=10.,
         torso_pitch=np.radians([12., 16., 18.]), torso_soft_env=True,
@@ -332,10 +334,18 @@ def main():
     ap.add_argument("--package", type=Path, help="R1 pair and geometry for the same source")
     ap.add_argument("--stage", type=int, choices=(0, 1), default=0)
     ap.add_argument("--whole-body", action="store_true", help="Solve base and arm jointly in the kinematic preview")
+    ap.add_argument("--bimanual-pose-budget", action="store_true",
+                    help="Balance whole-body preflight wrist position and rotation by the bimanual fit budget")
+    ap.add_argument("--prepare-first-visible-left", action="store_true",
+                    help="Use the first visible left pose as a planning cue before observation starts")
     ap.add_argument("--ik-preflight", action="store_true",
                     help="Stage 0.0: fixed planned route, bounded previous-frame IK; render without physics")
+    ap.add_argument("--precomputed-ik", type=Path,
+                    help="Render saved whole-body preflight joints bound to this pair and trace")
     ap.add_argument("--plan-camera-stance", action="store_true",
                     help="Preview a camera-side stance in registered world coordinates")
+    ap.add_argument("--follow-camera", action="store_true",
+                    help="Use source optical yaw/pitch and registered relative XY in the whole-body preflight")
     ap.add_argument("--source-cameras", type=Path,
                     help="Same-source camera poses for kinematic heading evaluation in Stage 0.0")
     ap.add_argument("--speed", type=float, default=1.,
@@ -355,8 +365,17 @@ def main():
     a = ap.parse_args()
     if a.ik_preflight and (not a.trace or not a.package or a.stage != 0):
         ap.error("--ik-preflight requires --trace and --package at stage 0")
+    if a.bimanual_pose_budget and not (a.ik_preflight and a.whole_body and not a.plan_camera_stance):
+        ap.error("--bimanual-pose-budget requires a task-facing whole-body IK preflight")
+    if a.prepare_first_visible_left and not (a.ik_preflight and a.whole_body):
+        ap.error("--prepare-first-visible-left requires full-body IK preflight")
+    if a.precomputed_ik and not (a.ik_preflight and a.whole_body
+                                 and not (a.plan_camera_stance or a.follow_camera or a.bimanual_pose_budget)):
+        ap.error("--precomputed-ik requires whole-body preflight without solver options")
     if a.plan_camera_stance and not (a.source_cameras and a.ik_preflight and a.whole_body):
         ap.error("--plan-camera-stance requires registered cameras and whole-body IK preflight")
+    if a.follow_camera and not (a.source_cameras and a.ik_preflight and a.whole_body):
+        ap.error("--follow-camera requires --source-cameras, --whole-body and --ik-preflight")
     if a.source_cameras and not a.ik_preflight:
         ap.error("--source-cameras requires --ik-preflight")
     if not 0 < a.speed <= 1:
@@ -388,7 +407,14 @@ def main():
 
     title = f"Stage {a.stage} | R1 kinematic replay"
     if a.ik_preflight:
-        title = "Stage 0.0 | Task-facing whole-body IK" if a.whole_body else "Stage 0.0 | Fixed-route IK preflight"
+        if a.plan_camera_stance:
+            title = "Stage 0.0 | Camera-side station IK"
+        elif a.follow_camera:
+            title = "Stage 0.0 | Camera-guided whole-body IK"
+        else:
+            title = ("Stage 0.0 | Saved whole-body IK" if a.precomputed_ik else
+                     "Stage 0.0 | Task-facing whole-body IK" if a.whole_body else
+                     "Stage 0.0 | Fixed-route IK preflight")
     registration = None
     texture = None
     if a.package:
@@ -416,6 +442,8 @@ def main():
             title = f"Stage {a.stage} review | archived R1 input"
         with np.load(io.BytesIO(pair_bytes), allow_pickle=False) as z:
             pair = {key: z[key] for key in z.files}
+        if "spatial_geometry_sha256" in pair and sha256(a.geometry) != str(pair["spatial_geometry_sha256"].item()):
+            raise ValueError("Stage 0 preview geometry is from another pair scale")
         object_ids = set(pair["object_ids"].astype(str))
         if len(object_ids) != 1:
             raise ValueError("The R1 renderer requires one tracked object")
@@ -492,12 +520,20 @@ def main():
     left_pad = left_valid_mask = grip_left = None
     left_limits = bp._limits("left")
     left_targets = None
+    left_preposition_mask = np.zeros(n, dtype=bool)
     if has_left:
         left_pad = np.asarray(t["T_world_pad_left"][:n], float)
         left_valid_mask = np.asarray(t["left_pad_valid"][:n], bool)
         grip_left = np.asarray(t["grip_left"][:n], float) if "grip_left" in t else None
         left_targets = [(left_pad[k, :3, 3], left_pad[k, :3, :3]) if left_valid_mask[k] else None
                         for k in range(n)]
+        if a.prepare_first_visible_left:
+            visible = np.flatnonzero(left_valid_mask & t["hand_observed_left"][:n])
+            if len(visible) and visible[0]:
+                first = int(visible[0])
+                left_preposition_mask[:first] = ~left_valid_mask[:first]
+                for row in np.flatnonzero(left_preposition_mask):
+                    left_targets[row] = left_targets[first]
     base_reference = t["base_se2"][:n]
     base_track = base_reference
     solve_route = base_reference
@@ -505,16 +541,20 @@ def main():
     camera_in_world = False
     if a.source_cameras:
         from stage0_spatial import head_ik_reference, load_source_cameras
-        frames = t["src_frames"][:n]
-        poses, source_camera_valid, camera_in_world = load_source_cameras(a.source_cameras, frames, sha256(a.video))
+        all_frames = t["src_frames"]
+        spatial = reference if reference is not None and "spatial_geometry_sha256" in reference else (
+            pair if a.package else None)
+        full_poses, observed, camera_in_world = load_source_cameras(
+            a.source_cameras, all_frames, sha256(a.video), spatial=spatial, geometry=geometry)
+        frames, poses, source_camera_valid = all_frames[:n], full_poses[:n], observed[:n]
         root, original_q = robot.get_root_pose(), robot.get_qpos().copy()
         robot.set_root_pose(base_pose(*base_reference[0]))
         q = original_q.copy()
         q[selected] = neutral
         robot.set_qpos(q)
         head_pose = robot.find_link_by_name("zed_link").get_entity_pose().to_transformation_matrix()
-        source_head = head_ik_reference(poses, source_camera_valid, frames, float(t["video_fps"]),
-                                        head_pose, camera_in_world)
+        source_head = head_ik_reference(full_poses, observed, all_frames, float(t["video_fps"]),
+                                        head_pose, camera_in_world)[:n]
         if a.plan_camera_stance:
             if not camera_in_world:
                 raise ValueError("Camera stance planning requires a registered world track")
@@ -527,7 +567,26 @@ def main():
                              if "collision_mesh" in spec else {})}
             for name, spec in supports.items()
         }
-        if a.plan_camera_stance:
+        if a.precomputed_ik:
+            from contact_replay_policy import body_support_clearance
+            with np.load(a.precomputed_ik, allow_pickle=False) as plan:
+                if (str(plan["pair_sha256"].item()) != pair_sha
+                        or str(plan["trace_sha256"].item()) != sha256(a.trace)
+                        or not np.array_equal(plan["source_frames"], t["src_frames"])
+                        or list(plan["joint_names"]) != [joint.get_name() for joint in joints]):
+                    raise ValueError("Precomputed IK refers to another pair, trace or robot joint order")
+                q_plan = plan["q_fk"]
+                base_track = plan["base_world_se2"]
+                if (q_plan.shape != (len(t["src_frames"]), len(joints))
+                        or base_track.shape != (len(t["src_frames"]), 3)
+                        or not (np.isfinite(q_plan).all() and np.isfinite(base_track).all())):
+                    raise ValueError("Precomputed IK has invalid joint or base values")
+                base_track = base_track[:n]
+                arm_track = q_plan[:n, selected + left if has_left else selected]
+            if support_geometry:
+                body_gap = body_support_clearance(
+                    robot, support_geometry, float(geometry.get("support_height_m", .045)))
+        elif a.plan_camera_stance:
             from contact_replay_policy import body_support_clearance
             from station_search import solve_contact_stations, station_groups
             reviewed = geometry.get("source_timing_evidence", {}).get("reviewed_source_windows", {})
@@ -551,11 +610,12 @@ def main():
             base_track, arm_track, task_head, body_gap = solve_facing_preflight(
                 robot, dual_selected, dual_limits, solve_route, t["T_world_pad"][:n], dual_seed,
                 dual_neutral, support_geometry, float(geometry.get("support_height_m", .045)),
-                left_targets=left_targets, camera_reference=source_head if a.plan_camera_stance else None)
+                left_targets=left_targets, camera_reference=source_head if a.follow_camera else None,
+                use_bimanual_pose_budget=a.bimanual_pose_budget)
         else:
             base_track, arm_track, task_head, body_gap = solve_facing_preflight(
                 robot, selected, limits, solve_route, t["T_world_pad"][:n], seed, neutral,
-                support_geometry, float(geometry.get("support_height_m", .045)), camera_reference=source_head if a.plan_camera_stance else None)
+                support_geometry, float(geometry.get("support_height_m", .045)), camera_reference=source_head if a.follow_camera else None)
     elif a.whole_body:
         base_track, arm_track = solve_preview_track(
             robot, selected, limits, base_reference, t["T_world_pad"][:n], neutral)
@@ -627,6 +687,11 @@ def main():
     head_path = a.out / f"{prefix}_head.mp4"
     head_output = imageio.get_writer(head_path, fps=fps, macro_block_size=2) if a.ik_preflight else nullcontext()
     errors, fallback_frames, preflight_rows = [], [], []
+    if a.ik_preflight:
+        # The kinematic readback retains rotation axes and both arms for same-frame audits.
+        fk_pads = np.full((n, 2, 4, 4), np.nan)
+        fk_head = np.empty((n, 4, 4))
+        q_fk = np.empty((n, len(joints)))
     errors_left = []
     with csv_path.open("w", newline="") as stream, \
          imageio.get_writer(composite_path, fps=fps, macro_block_size=8) as combined, \
@@ -652,14 +717,20 @@ def main():
         if head_link is not None:
             header.extend(["head_object_center_in_frustum", "head_object_visible_pixels"])
         writer.writerow(header)
+        original_source = t.get("original_source_frame")
         for k in range(n):
             src = int(t["src_frames"][k])
+            frame_label = (f"Source F{float(original_source[k]):06.1f} | control {src:04d}"
+                           if original_source is not None else f"Source F{src:04d}")
             source = frame_rgb(cap, src, current)
             robot.set_root_pose(base_pose(*map(float, base_track[k])))
             target = (t["T_world_pad"][k, :3, 3], t["T_world_pad"][k, :3, :3])
             previous_seed = seed.copy()
             if a.ik_preflight and a.whole_body:
-                seed, seed_source = arm_track[k], "task_facing_whole_body"
+                seed = arm_track[k]
+                seed_source = ("precomputed_joint_track" if a.precomputed_ik else
+                               "camera_side_station" if a.plan_camera_stance else
+                               "source_camera_whole_body" if a.follow_camera else "task_facing_whole_body")
             elif a.ik_preflight:
                 lo, hi = limits[:, 0], limits[:, 1]
                 if k:
@@ -720,6 +791,13 @@ def main():
             extra = []
             if head_link is not None:
                 measured_head = head_link.get_entity_pose().to_transformation_matrix()
+                fk_head[k] = measured_head
+                q_fk[k] = robot.get_qpos()
+                fk_pads[k, 0] = np.eye(4)
+                fk_pads[k, 0, :3, :3], fk_pads[k, 0, :3, 3] = actual[1], actual[0]
+                if has_left and left_valid_mask[k]:
+                    fk_pads[k, 1] = np.eye(4)
+                    fk_pads[k, 1, :3, :3], fk_pads[k, 1, :3, 3] = R_l, p_l
                 v = measured_head[:3, 2]
                 yaw, pitch = np.arctan2(v[1], v[0]), np.arctan2(v[2], np.linalg.norm(v[:2]))
                 sy, sp = source_head[k, :2] if source_head is not None else (np.nan, np.nan)
@@ -771,7 +849,7 @@ def main():
                 images.append(im)
                 if cam is side and cloud is not None: cloud.enable()
             wrist_frame = images[3].copy()
-            wrist_writer.append_data(tile_label(wrist_frame, f"Wrist | source F{src:04d}"))
+            wrist_writer.append_data(tile_label(wrist_frame, f"Wrist | {frame_label}"))
             src_panel = cv2.resize(source, (640, 360), interpolation=cv2.INTER_AREA)
             src_panel = draw_status_strip(src_panel, strips, k)
             canvas = np.zeros((720, 1600, 3), np.uint8)
@@ -781,7 +859,7 @@ def main():
                 else "green/cyan observed, orange gap-filled, red unavailable"
             label(canvas, f"{a.object_label} | {provenance_label}",
                   (16, 60), .5)
-            label(canvas, f"Source F{src:04d} | t={src / float(t['video_fps']):.2f}s", (16, 95), .48)
+            label(canvas, f"{frame_label} | t={src / float(t['video_fps']):.2f}s", (16, 95), .48)
             legend = "Black: input pad R   Red: FK R"
             if has_left:
                 legend += "   Blue: input pad L   Magenta: FK L"
@@ -801,7 +879,7 @@ def main():
                 pixels = np.count_nonzero(head.get_picture("Segmentation")[:, :, 1] == actor.per_scene_id)
                 row.extend([int(inside), int(pixels)])
                 canvas[405:675, 1120:1600] = tile_label(head_image.copy(), "R1 head ZED | kinematic")
-                head_writer.append_data(tile_label(head_image.copy(), f"R1 head | source F{src:04d}"))
+                head_writer.append_data(tile_label(head_image.copy(), f"R1 head | {frame_label}"))
                 if extra[3] and np.isfinite(extra[6]):
                     label(canvas, f"Source yaw error {extra[6]:+.1f} deg | Pitch {extra[7]:+.1f} deg",
                           (16, 148), .46)
@@ -857,14 +935,34 @@ def main():
         observed = (rows[:, 3] == 1) & np.isfinite(rows[:, 6:8]).all(axis=1)
         report["head"] = str(head_path.resolve())
         report["stage"] = "0.0"
-        report["ik_solver"] = ("fixed contact stations; previous-frame bounded joint IK" if a.plan_camera_stance else
+        readback_path = a.out / "stage0_0_pose_readback.npz"
+        ref = source_head if source_head is not None else np.full((n, 5), np.nan)
+        np.savez_compressed(
+            readback_path, source_frames=t["src_frames"][:n], side_order=["right", "left"],
+            T_world_fk_pad=fk_pads, T_world_target_pad_right=t["T_world_pad"][:n],
+            T_world_target_pad_left=left_pad if has_left else np.full((n, 4, 4), np.nan),
+            left_target_valid=left_valid_mask if has_left else np.zeros(n, bool),
+            left_preposition_only=left_preposition_mask,
+            right_hand_observed=t["hand_observed"][:n], T_world_head_optical=fk_head,
+            source_camera_reference=ref, source_camera_observed=(
+                source_camera_valid if source_head is not None else np.zeros(n, bool)),
+            base_world_se2=base_track[:n], joint_names=[j.get_name() for j in joints], q_fk=q_fk,
+            trace_sha256=sha256(a.trace), pair_sha256=pair_sha, video_sha256=sha256(a.video))
+        report["kinematic_pose_readback"] = readback_path.name
+        report["ik_solver"] = ("saved whole-body joint and base track" if a.precomputed_ik else
+                               "fixed contact stations; previous-frame bounded joint IK" if a.plan_camera_stance else
                                "whole-body IK on the preview route; bounded base yaw and previous-frame joints"
                                if a.whole_body else "fixed planned SE(2); previous-frame warm start and bounded URDF IK")
+        if a.precomputed_ik:
+            report["precomputed_ik_sha256"] = sha256(a.precomputed_ik)
         report["preflight"] = {
-            "ik_heading_target": "registered camera" if a.plan_camera_stance else (
+            "ik_heading_target": "precomputed" if a.precomputed_ik else "registered camera" if a.plan_camera_stance else (
+                "source camera with task-facing fallback" if a.follow_camera else
                 "task-facing" if a.whole_body else "fixed route"),
             "joint_step_limit_deg": float(np.degrees(step_limit)),
             "max_joint_step_deg": float(rows[:, 0].max()),
+            "left_preposition_only_rows": int(left_preposition_mask.sum()),
+            "bimanual_pose_budget": bool(has_left and a.bimanual_pose_budget),
             "playback_speed": a.speed, "head_reference": (
                 "registered world yaw/pitch and relative XY" if camera_in_world else
                 "same-source relative yaw and pitch" if source_head is not None else "task-facing fallback"),
@@ -872,7 +970,7 @@ def main():
             "observed_camera_rows": int(observed.sum()),
             "head_yaw_pitch_error_p95_deg": np.quantile(np.abs(rows[observed, 6:8]), .95, axis=0).tolist()
                 if observed.any() else None,
-            "task_heading_error_p95_deg": float(np.quantile(np.abs(rows[:, 9]), .95)) if a.whole_body else None,
+            "task_heading_error_p95_deg": float(np.quantile(np.abs(rows[:, 9]), .95)) if task_head is not None else None,
             "torso_twist_abs_p95_deg": float(np.quantile(np.abs(rows[:, 10]), .95)),
             "torso_pitch_abs_p95_deg": float(np.quantile(rows[:, 11], .95)),
             "negative_body_proxy_clearance_rows": int(np.count_nonzero(rows[:, 12] < 0)) if a.whole_body else None,

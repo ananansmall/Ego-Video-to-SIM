@@ -1,0 +1,66 @@
+{
+  "frame": "world Z-up; metres; world_se2 yaw in radians",
+  "support_height_m": 0.045,
+  "supports": {
+    "table_front": {
+      "center": [
+        0.2,
+        0.65,
+        0.72
+      ],
+      "half_extents": [
+        0.35,
+        0.25
+      ],
+      "yaw": 0.0
+    },
+    "table_rear": {
+      "center": [
+        0.2,
+        -0.65,
+        0.72
+      ],
+      "half_extents": [
+        0.35,
+        0.25
+      ],
+      "yaw": 0.0
+    }
+  },
+  "objects": {
+    "cup_synthetic": {
+      "mesh": "cup_visual.obj",
+      "collision_mesh": "cup_collision.obj",
+      "texture": "cup_texture.png",
+      "mass_kg": 0.09,
+      "shape": "hollow cylindrical cup with a loop handle",
+      "collision_proxy": "solid cylindrical cup body; visual handle is excluded from the collision hull",
+      "visual_bounds_xyz_m": [
+        [
+          -0.033,
+          -0.033,
+          -0.07
+        ],
+        [
+          0.087,
+          0.033,
+          0.07
+        ]
+      ],
+      "collision_bounds_xyz_m": [
+        [
+          -0.033,
+          -0.033,
+          -0.07
+        ],
+        [
+          0.033,
+          0.033,
+          0.07
+        ]
+      ]
+    }
+  },
+  "task": "synthetic cup from front table to rear table with a 180 degree R1 turn",
+  "support_timeline_source": "synthetic hand target phases; physical support is verified separately from contacts"
+}

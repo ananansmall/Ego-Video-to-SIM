@@ -1,11 +1,14 @@
 # 新服务器安装与运行
 
+只核对发布内容，可先用一个 CPU 环境完成 [覆盖 Agent 1–6 的发布检查](../README.md#从发布分支开始)，依赖见 [requirements-release-checks.txt](../pipeline/dependencies/requirements-release-checks.txt)。这条路径能读回已发布的物理数据。运行新的物理、渲染或模型推理时，再按本页相应环境安装。
+
+
 ## 最快从哪里开始
 
 下面所有命令使用 Linux Bash，工作目录为含 `pipeline/` 和 `inputs/` 的 Real2SimGripper 根目录。已有 Ego-Video-to-SIM 时进入其 `Real2SimGripper/` 子目录即可。单独下载可以执行：
 
 ~~~bash
-git clone https://github.com/ananansmall/Real2SimGripper.git
+git clone --depth 1 --branch agent456 --single-branch https://github.com/ananansmall/Real2SimGripper.git
 cd Real2SimGripper
 ~~~
 
@@ -32,7 +35,7 @@ R1_PY="$(command -v python3)" python3 test/pipeline/run_summary_smoke.py
 R1_PY="$(command -v python3)" bash pipeline/run_mobile_suite.sh check
 ~~~
 
-成功时最后一行是 `Checked 5 cases: files and configured SHA-256 digests match`。缺少 `inputs/frozen/ep4/file-003.mp4` 时，根据[输入说明](../inputs/README.md)恢复授权原片并核对 SHA。只想验证桌面 7 或 HOT3D 接触窗时，可直接进行 B、C；这两个例子都不读取 ep4。
+成功时最后一行是 `Checked 5 cases: files and configured SHA-256 digests match`。只读检查会继续检查队列中的其余样本，并在任一样本失败时返回 2；正式回放在所选输入全部通过后才创建批次目录。缺少 `inputs/frozen/ep4/file-003.mp4` 时，根据[输入说明](../inputs/README.md)恢复授权原片并核对 SHA。只想验证桌面 7 或 HOT3D 接触窗时，可直接进行 B、C；这两个例子都不读取 ep4。
 
 ### B · 复用一个 R1 环境做真实物理
 

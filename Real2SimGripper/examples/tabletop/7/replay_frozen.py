@@ -10,8 +10,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 import sapien.core as sapien
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'scripts/compat'))
+sys.path.insert(0, str(ROOT / 'pipeline/shared'))
 
 from cb_large_range_sim import _build_scene, bp, lrt, rg
 from replay_timing import source_time_map
@@ -128,7 +129,7 @@ def render_trace(package, out, supports, fps, frames, digest, trace_path, scene_
     overhead.entity.set_pose(rg.look_at_pose(middle+[.03, -.10, 2.10], middle))
     camera_to_gripper = rg.look_at_pose([.005, -.095, .085], [rg.PAD_FWD, 0., -.012]).to_transformation_matrix()
     if scene_asset is not None:
-        from robotwin_r1_duck_dataset import encode_jpg
+        from episode_hdf5 import encode_jpg
         vision={view.entity.name:dict(colors=[],intrinsic=[],extrinsic=[],shape=[360,480,3])
                 for view in (front,side,fpv,overhead)}
     with imageio.get_writer(out/'four_views.mp4', fps=fps, macro_block_size=8) as cam, \
@@ -157,7 +158,7 @@ def render_trace(package, out, supports, fps, frames, digest, trace_path, scene_
 
 
 def export_dataset(out,trace_path,vision,fps, package):
-    from robotwin_r1_duck_dataset import write_hdf5
+    from episode_hdf5 import write_hdf5
     import h5py
 
     def pose_arrays(T):
@@ -178,11 +179,15 @@ def export_dataset(out,trace_path,vision,fps, package):
             'object/case_pose':pose_arrays(trace['actual_object']),
             'physics/contact_impulses':trace['contact_impulses'],
             'physics/chair_vertical_impulse':trace['chair_vertical_impulse'],
+            'timeline/sim_time_s':np.cumsum(trace['physics_substeps']) * float(trace['dt']),
             'physics/substeps':trace['physics_substeps'],'physics/bilateral_substeps':trace['bilateral'],
             'physics/right_fingers_q':trace['q_actual'][:,fingers],
             'timeline/source_frame':trace['source_frames'],'timeline/command_frame':trace['command_frames'],
         }
     verdict=json.loads((out/'verdict.json').read_text())
+    trace_digest = hashlib.sha256(trace_path.read_bytes()).hexdigest()
+    if verdict['trace_sha256'] != trace_digest or verdict['package_sha256'] != package_sha256(package):
+        raise ValueError("Verdict must belong to this physics trace and package before episode export")
     passed=bool(verdict['training_data_pass'])
     diagnostic = 'ik_only_diagnostic' in verdict
     path=out/('episode.hdf5' if passed and not diagnostic else 'episode_diagnostic.hdf5')
@@ -195,6 +200,8 @@ def export_dataset(out,trace_path,vision,fps, package):
         if diagnostic:
             f.attrs['scene_validation'] = 'IK-only diagnostic on the prior supports'
         f.attrs['source_frame_count']=len(data['timeline/source_frame'])
+        f.attrs['trace_sha256'] = trace_digest
+        f.attrs['package_sha256'] = verdict['package_sha256']
         if 'ras_final_glb_sha256' in verdict:
             f.attrs['ras_final_glb_sha256'] = verdict['ras_final_glb_sha256']
 
@@ -426,8 +433,19 @@ def replay(args):
     robot.set_qpos(q)
     for joint, value in zip(joints, q):
         joint.set_drive_target(float(value))
+    object_material = material
+    if args.object_friction_scale != 1.0:
+        object_material = scene.create_physical_material(
+            material.static_friction * args.object_friction_scale,
+            material.dynamic_friction * args.object_friction_scale,
+            material.restitution)
     case = make_rigid_body(scene, package/'case_metric.obj', reference[0],
-                           package/'material_0.png', material)
+                           package/'material_0.png', object_material)
+    object_shape_friction = [
+        [shape.physical_material.static_friction, shape.physical_material.dynamic_friction]
+        for component in case.get_components() if hasattr(component, 'get_collision_shapes')
+        for shape in component.get_collision_shapes()
+    ]
     # No hand attachment and no object pose writes after the initial spawn.
     steps = np.diff(np.floor(np.arange(n+1)*250/fps).astype(int))
     columns = {name: i for i, name in enumerate(
@@ -786,6 +804,8 @@ def replay(args):
     if full_scene is not None:
         result['ras_final_glb_sha256'] = full_scene['ras_final_glb_sha256']
     result['package_sha256'] = digest
+    result['object_friction_scale'] = args.object_friction_scale
+    result['object_shape_friction_static_dynamic'] = object_shape_friction
     result['trace_sha256'] = hashlib.sha256(trace_path.read_bytes()).hexdigest()
     (out/'verdict.json').write_text(json.dumps(result, indent=2)+'\n')
     print(json.dumps(result, indent=2), flush=True)
@@ -798,6 +818,8 @@ if __name__ == '__main__':
     parser.add_argument('package', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--base-lead', type=float, default=.35)
+    parser.add_argument('--object-friction-scale', type=float, default=1.,
+                        help='Scale the dynamic object material static/dynamic friction for physics replay')
     parser.add_argument('--source-window', type=int, nargs=2, metavar=('FIRST', 'LAST'))
     parser.add_argument('--base-station', type=float, nargs=3, metavar=('X_M', 'Y_M', 'YAW_DEG'))
     mode = parser.add_mutually_exclusive_group()
@@ -806,6 +828,10 @@ if __name__ == '__main__':
     mode.add_argument('--render-trace', type=Path)
     mode.add_argument('--render', action='store_true')
     args = parser.parse_args()
+    if not np.isfinite(args.object_friction_scale) or args.object_friction_scale < 0:
+        parser.error('--object-friction-scale must be finite and nonnegative')
+    if args.object_friction_scale != 1. and (args.plan_only or args.render_trace is not None):
+        parser.error('Object friction changes require a fresh physics replay')
     if (args.source_window is not None or args.base_station is not None) and not args.plan_only:
         parser.error('Source windows and stationary base candidates require --plan-only')
     replay(args)

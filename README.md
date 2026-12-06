@@ -8,7 +8,7 @@
 
 [下载本分支 ZIP](https://github.com/ananansmall/Ego-Video-to-SIM/archive/refs/heads/release/real2sim-pipeline-20261202.zip) · [运行入口和示例](Real2SimGripper/README.md) · [数据与权重恢复](Real2SimGripper/docs/plan/RESTORE_README.md)
 
-本分支收录独立仓完整发布树 `3657b33`，包含项目使用的 RAS mainv3、RoboTwin envs、三个 Agent、桌面和 VLM 实验代码。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
+本仓的 [Real2SimGripper/](Real2SimGripper/) 是独立仓 [agent456@53e741b](https://github.com/ananansmall/Real2SimGripper/tree/53e741b65efdaf1964b964e5ffc06080b9803f12) 的源码副本。这里包含六个 Agent 的代码、配置、测试、计划和复现脚本，也保留了已有冻结输入和桌面例子。下载父仓即可取得这些实际文件。上游版本与项目补丁见[依赖说明](Real2SimGripper/pipeline/dependencies/README.md)。模型按文档下载。
 
 [RoboTwin 实验扩展及恢复命令](integrations/RoboTwin/README.md)收录独立工作树新增的六个脚本和一份配置。
 
@@ -36,16 +36,16 @@ cd combination
 python 00_run_pipeline.py --hawor-dir <path> --ras-dir <path>
 ```
 
-## 子模块
+## 父仓流程目录
 
-| 子模块 | 说明 |
+| 目录 | 说明 |
 |--------|------|
 | [combination/](combination/) | 完整仿真管线：场景对齐 → SAPIEN 渲染 → 物理仿真 → 视频对齐 |
 | [pv_retargeting/](pv_retargeting/) | PV 重定向：R1 机器人手部跟踪与单臂跟随 |
 
 ## R1 Chairbottle 验收
 
-本次报告和媒体随 [Real2SimGripper 子模块](https://github.com/ananansmall/Real2SimGripper/tree/50ee6bfe2983bb3bdafe34eb5b1ef599a92f3827) 发布。使用有子仓访问权限的 GitHub 账号打开文件。
+以下为独立仓历史验收材料，随 [Chairbottle 验收快照](https://github.com/ananansmall/Real2SimGripper/tree/50ee6bfe2983bb3bdafe34eb5b1ef599a92f3827) 发布。使用有子仓访问权限的 GitHub 账号打开文件。
 
 - [Chairbottle 统一验收报告](https://github.com/ananansmall/Real2SimGripper/blob/50ee6bfe2983bb3bdafe34eb5b1ef599a92f3827/examples/r1_multicontact/runs/pixel-umi-ear-20261118/REPORT.md)
 - [整段黑红四视图](https://github.com/ananansmall/Real2SimGripper/blob/50ee6bfe2983bb3bdafe34eb5b1ef599a92f3827/examples/r1_multicontact/runs/pixel-umi-ear-20261118/moving_views_joint_seat/moving_views.mp4)
@@ -96,6 +96,8 @@ setup_sys_path()  # 自动配置 sys.path
 
 ## 发布分支说明
 
-`release/real2sim-pipeline-20261202` 保存 Ego-Video-to-SIM 的项目改动，以及完整的 `Real2SimGripper/` 源码树。移动操作实际使用的 RAS、RoboTwin 环境代码和三个 Agent 的管线均位于该目录。独立 RoboTwin 实验脚本见 `integrations/RoboTwin/`。该分支保留独立仓库版本 `3657b33`。本次发布将父仓 `main` 和发布分支同步到同一提交。
+`main` 与 `release/real2sim-pipeline-20261202` 发布同一父仓提交。父仓的 `Real2SimGripper/` 是普通目录，`vendor/Real2SimGripper` 是指向它的仓内相对链接。复制基线固定为独立仓 `agent456` 的 `53e741b65efdaf1964b964e5ffc06080b9803f12`，两个仓分别维护各自的 Git 历史。
+
+父仓同步该基线除 `outputs/` 外的全部跟踪文件。实验目录中的源码、补丁和文字报告也按原相对路径同步，保留此前父仓已发布的结果。完整 GIF、视频、NPZ、HDF5 及依赖这些记录的整套发布验收从[独立仓的固定版本](https://github.com/ananansmall/Real2SimGripper/tree/53e741b65efdaf1964b964e5ffc06080b9803f12)或[归档恢复说明](Real2SimGripper/docs/plan/RESTORE_README.md)恢复。父仓适合安装、源码开发和用随仓输入进行检查，版本更新以独立仓为准。
 
 在新服务器上使用本分支时，请从 [Real2SimGripper 新服务器安装指南](Real2SimGripper/docs/INSTALL.md) 开始，按需安装环境和下载模型权重，并按输入说明准备数据。顶层 HaWoR 和 ReplicateAnyScene 子模块用于父仓历史流程。

@@ -123,11 +123,12 @@ def make_r1_urdf_abs(urdf_path, out_path):
     return n
 
 
-def setup_scene(engine):
+def setup_scene(engine, *, with_ground=True):
     sapienr.set_global_config(max_num_materials=50000, max_num_textures=50000)
     scene = engine.create_scene()
     scene.set_timestep(1 / 250)
-    scene.add_ground(0)
+    if with_ground:
+        scene.add_ground(0)
     scene.default_physical_material = scene.create_physical_material(0.5, 0.5, 0)
     # 光照 (颜色保真 + 稳定无闪烁):
     #  - SAPIEN 中 base_color/贴图按**线性**解释、输出经 sRGB 编码; 受光≈1.0 时颜色忠实饱和。

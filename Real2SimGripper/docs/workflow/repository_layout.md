@@ -1,11 +1,32 @@
 # 目录归属与运行产物
 
+## Agent 3–6 的代码、计划和测试
+
+```text
+pipeline/
+  agent3/stage0/  stage1/  stage2/   重定向、交互轨迹、R1 执行与渲染
+  agent3/test/checks/                站位、视线、逐帧复核与专项复现
+  agent4/a4_1/                       单片目标变体生成与物理预筛
+    test/                            变体回归与同一 pair 的 A/B 核对
+  agent5/                            派生回合证据装配
+    test/robotwin/                   HDF5 字段、事件与时间轴读回
+  agent6/test/checks/                URDF 相机安装、逐帧投影和可见性
+docs/
+  agent3/  agent4/a4_1/  agent5/  agent6/   对应使用说明与交接
+  plan/  plan/deepplan/                     方法、实验顺序和晋级条件
+test/pipeline/                       多个 Agent 共用的整套发布自检
+outputs/experiments/<批次>/<样本>/     同次回放的 trace、视频、HDF5 和验收记录
+```
+
+已有批次在原 REPORT.md 后追加结果；复跑写入该批次中新的样本或方案目录。只在改变前后目标所用的字段一致、哈希与执行记录相符时并列报告。根目录保留已有的总 README 和变更记录。旧提交里的路径对应当时的代码，当前复现应从本分支相应 Agent 的 README 进入。
+
+
 从仓库根目录开始。移动操作默认使用“运行类别 / 批次编号 / 视频 ID”，一次改动可以在同一批次对照多个视频。
 
 | 找什么、改什么 | 唯一存放位置与用途 |
 | --- | --- |
 | 正式输入 | inputs/。inputs/frozen/<视频 ID>/ 保存原片、冻结 Stage 0 和执行包。inputs/agentN/ 保存该阶段独有的复现输入。每个数据集逐步挑 4–5 条，当前移动回归清单合计 5 条。 |
-| 选哪些视频、用什么参数 | configs/mobile/、configs/tabletop/、configs/vlm/。移动批次以 mobile_suite.json 登记输入位置和哈希。历史导出只存 archive/legacy-root/dataset/。服务器原始数据集位于 /cto_studio/linzhengan/dataset/。 |
+| 选哪些视频、用什么参数 | configs/mobile/、configs/tabletop/、configs/vlm/。移动批次以 mobile_suite.json 登记输入位置和哈希。历史导出只存 archive/legacy-root/dataset/。 |
 | 正式实现 | pipeline/agent1/ 场景；agent2/hand/ 与 hoi/ 双手和交互；agent3/stage0、stage1、stage2 重定向、接触窗、物理执行。桌面与指导实验分别归 pipeline/tabletop/ 和 vlm/，有多个调用方的 R1 模块归 shared/。 |
 | 上游源码和机器人资产 | third_party/。旧 external 软链接已移除。依赖安装与权重说明见 pipeline/dependencies/。 |
 | 运维和排查 | scripts/maintenance/ 与 scripts/analysis/。公共入口实际调用的可复用实现放回对应 pipeline/ 模块；历史调用仍使用的旧路径可作转发。逐个查 import、shell、配置和旧复现命令后再搬。 |

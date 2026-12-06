@@ -78,3 +78,15 @@ def apply_hand_prior(pad, grip, wrist, middle_mcp, thumb_mcp, thumb_tip, index_t
         "anatomical_valid": valid, "human_aperture_m": gap,
         "opening_clipped": opening_mask & ((q < lo) | (q > hi)),
     }
+
+
+def fingertip_grasp_reference(hand):
+    """Build a world-frame grasp reference from a synthetic calibrated right hand."""
+    axes, valid = anatomical_wrist(hand["wrist"], hand["middle_mcp"], hand["thumb_mcp"])
+    thumb, index = _positions(hand["thumb_tip"], hand["index_tip"])
+    if len(axes) != len(thumb) or not valid.all() or not np.isfinite([thumb,index]).all():
+        raise ValueError("Incomplete synthetic hand observation")
+    pad = np.tile(np.eye(4), (len(axes), 1, 1))
+    pad[:, :3, :3] = axes
+    pad[:, :3, 3] = (thumb + index) / 2
+    return pad, np.linalg.norm(thumb-index, axis=1)

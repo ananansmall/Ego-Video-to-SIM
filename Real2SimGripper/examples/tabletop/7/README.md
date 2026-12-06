@@ -54,3 +54,17 @@ The local frozen bundle was restored from the earlier replay package under examp
 The minimal derived replay package and plan are included in this release under inputs/tabletop/7/frozen. Run FROZEN_INPUTS.sha256 against the packaged files. The historical camera video is optional for physics.
 
 The historical visual files retained beside this README are keyframes.png, source_and_sim.mp4, and robot_fpv.mp4. The composite video includes frames from 7.mp4; its source lineage is the same as above.
+
+## 鸭子碰撞材质的单因素增强
+
+从仓库根目录运行下面的测试。它验证冻结输入的 9 个 SHA，沿用同一条 IK 和物体轨迹，先跑默认物理，再仅修改鸭子碰撞形状的静/动摩擦系数。默认种子 7 在探索区间 [0.75, 0.95] 内抽取一个倍率；该区间用于测试物理敏感性，尚缺实物标定。支撑、夹爪、重力、控制与判定设置相同。
+
+~~~bash
+"${R1_PY:?set the R1 interpreter from docs/INSTALL.md}" test/tabletop/tabletop7_friction_ab.py --seed 7
+~~~
+
+每次在 `outputs/experiments/tabletop7-friction.*/` 生成新批次，`manifest.json` 保存种子、实际倍率、版本及 plan 哈希，`comparison.json` 并列物理事件与放稳数据。`tabletop-7/7/{baseline,perturbed}/` 各自保存完整 trace、逐帧表、日志及判定。测试从 PhysX 碰撞形状读回两项摩擦并检查 113 帧、941 个子步；任务表现看各自的 `training_data_pass` 和指标。如果参数改变后结果变差，仍保留为有效的扰动实验。[仿真增强计划](../../../docs/plan/deepplan/agent4_sim_augmentation.md)
+
+[Seed 7 paired physics results](../../../outputs/experiments/tabletop7-friction.nnzytu46/REPORT.md)
+
+用[可调评测口径](../../../docs/plan/deepplan/evaluation.md)在 CPU 上直接复核三组摩擦对照。仓内附两版传感回读与逐帧表。

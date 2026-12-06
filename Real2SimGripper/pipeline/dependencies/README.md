@@ -101,3 +101,15 @@ HOT3D 002088 共 150 帧。ViDiHand2 左右手各 150 帧有效，EgoFound3R 左
 - [HOT3D 官方工具](https://github.com/facebookresearch/hot3d) 提供官方手、物体和相机数据读取及鱼眼投影。用于 Agent 2 的双手回投与 Agent 3 的冻结 GT 快测。
 - [HOI4D 官方说明](https://github.com/leolyliu/HOI4D-Instructions) 用于按序列核对相机、手和物体标注。当前本地纸盒片的缺项记录在[五样本核查](../../docs/workflow/mobile/LAYOUT_AND_VALIDATION.md#6-双手输入与阶段0快测)。
 - 项目自己的 VLM 站位指导、模型服务与旧实验脚本有[独立归位表](../../docs/workflow/mobile/LAYOUT_AND_VALIDATION.md#vlm-旧代码归位)。
+
+### 在指定解释器中核验物理回放
+
+使用仓内两份固定版本清单检查实际启动回放与 Pink 的 Python。检查命令会打印逐包版本并在缺包或不一致时返回非零。Chairbottle 的运行环境对照可见[整段复现记录](../../outputs/experiments/agent3-station-20261203/REPORT.md#固定物理环境后的整段对照)。
+
+```bash
+check=pipeline/agent3/test/checks/check_replay_runtime.py
+"$R1_PY" "$check" pipeline/dependencies/requirements-r1-physics.txt
+"$PINK_PYTHON" "$check" pipeline/dependencies/requirements-pink-worker.txt
+```
+
+可选的双腕取景实验还在物理进程中使用同 Python ABI 的 Pinocchio 2.7.0。切换整个物理解释器会同时改变 IK 等依赖。单独运行 Pink 的进程继续使用其独立依赖清单。

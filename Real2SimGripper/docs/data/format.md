@@ -9,20 +9,20 @@
 | `manifest.json` | 运行交付方 | 本次样本、源视频、源帧、米制世界、资产与配置索引。交付约定，可复用已有阶段清单的字段，汇总时明确所用版本。 |
 | `geometry.json` 和网格资产 | Agent 1 | 物体、支撑、碰撞和场景。执行包内带本文件，资产路径按该包解析。 |
 | `registration.json`、`registered_hands.npz` 或带同等字段的标注输入 | Agent 1、2 | 相机、重力坐标配准、双手观测、数据质量。官方标注和重建字段保留各自来源。 |
-| `stage0_trace.npz` | Agent 2、3 | 原始重定向的冻结参考与观测掩码。 |
+| `stage0_trace.npz` | Agent 3 / Stage 0，消费 Agent 2 观测 | 原始重定向的冻结参考与观测掩码。 |
 | `agile_windows.json`、窗口修正 NPZ | Agent 2 | 必需的手物窗口、源帧证据与局部目标。文件名沿用入口约定，算法通过来源字段辨识。 |
 | `paired_targets.npz`、`agile_pair_manifest.json`、`handoff_frames.csv` | Agent 3 / Stage 1 合并 | 当轮最终执行目标、输入输出哈希和窗外差分。 |
 | `multicontact_trace.npz`、`verdict.json`、逐帧 CSV、MP4 | Agent 3 / Stage 2 | 计划和实际下发、物理实测、分阶段验收。 |
-| `episode.hdf5` | 可选训练导出 | 在已通过物理验收的运行上沿用现有 RoboTwin 导出。验收保存的主件是 NPZ、JSON、CSV 和 MP4。 |
+| `episode.hdf5`・`issued_drive_episode.hdf5` | Agent 5 | 观测与实际状态在 `episode.hdf5`；逐子步指令另存，或合并进 `/issued_drives`，供 Agent 6 重放。仿真证据保留 NPZ、JSON、CSV 和 MP4。训练资格另按实测物理判定。 |
 
-每次输出放独立目录 `archive/test-runs/stage2/<sample>.<run_id>/`。可引用已冻结的外部输入。总清单给样本 ID、运行 ID、格式版本、原片路径及 SHA-256、源帧范围／时间映射、标定和世界变换、手物／支撑来源、代码版本、配置与实际生效值、输入输出路径及哈希。缩放副本另有样本身份，登记原网格哈希、系数、原点及动力学策略。跨阶段核验 Stage 0、窗口、最终 pair、Stage 2 trace 和 verdict 的身份。
+新实验写入 `outputs/experiments/<batch>/<sample>/`；多种子实验在样本下加 seed 和方案子目录。五样本公共入口的默认批次在 `outputs/regression/`，以启动时打印的路径为准。旧实验的 `archive/test-runs/stage2/` 供追溯。可引用已冻结的外部输入。总清单给样本 ID、运行 ID、格式版本、原片路径及 SHA-256、源帧范围／时间映射、标定和世界变换、手物／支撑来源、代码版本、配置与实际生效值、输入输出路径及哈希。缩放副本另有样本身份，登记原网格哈希、系数、原点及动力学策略。跨阶段核验 Stage 0、窗口、最终 pair、Stage 2 trace 和 verdict 的身份。
 
 ## 2. 公共坐标和时间
 
 - **帧和时钟。** `source_frame` 是原片整数帧号，端点包含左右两端。代码中 Stage 0／1 用 `src_frames[N]`，注册与物理 trace 用 `source_frames[N]`。Stage 0 可抽帧，现有连续物理入口要求 pair 的源帧连续递增。录制帧号和当前 MP4 帧索引不同就附映射。源时间用秒，优先保留原时间戳。仿真时间用 `sim_time_s[N]` 和实际 `physics_substeps[N]`，慢放时保留原源帧。现有 `source_time_frames` 的单位是帧。
 - **世界和姿态。** 右手米制，Z 朝上，地板 z=0，重力沿 −Z。变换 `T_A_B` 把 B 系点变到 A 系，齐次矩阵为 `[N,4,4]`，平移用米、旋转为 SO(3)。相机登记内参、畸变模型、分辨率、`T_world_camera` 方向及帧映射，留出帧验证。记录用于数据配准的尺度变换；量纲和坐标统一后再合并。
 - **夹爪和底盘。** `T_world_pad` 指 R1 指垫目标。现有主手字段按右侧解释，双手观测的顺序和输出手侧须显式登记。`grip[N,2]` 是两个手指关节目标，单位米。实际指间净距另外按机器人碰撞几何标定。`base_se2`／`base_reference_se2` 为 `[x_m,y_m,yaw_rad]`；新包显式写 `world` 或 `r1_relative`，相对表示需保存初始底盘位姿。历史约定由原入口读取并注明。
-- **有效性。** 保留观察、补帧、缺失。给控制器的有效姿态和目标必须是有限值。缺失行可以保留占位供数组对齐，验收时根据掩码排除。数组使用数值、布尔及 Unicode 字符串类型。历史物理 NPZ 有少数 object 类型辅助字段，外部交付把可变长度事件放 JSON，核心数值数组可用 `allow_pickle=False` 读取。 [现有校验](../../scripts/stage0_trace.py#L63) · [R1 输入和帧连续性](../../examples/r1_multicontact/replay_multicontact.py#L187)
+- **有效性。** 保留观察、补帧、缺失。给控制器的有效姿态和目标必须是有限值。缺失行可以保留占位供数组对齐，验收时根据掩码排除。数组使用数值、布尔及 Unicode 字符串类型。历史物理 NPZ 有少数 object 类型辅助字段，外部交付把可变长度事件放 JSON，核心数值数组可用 `allow_pickle=False` 读取。 [现有校验](../../pipeline/agent3/stage0/stage0_trace.py#L63) · [R1 输入和帧连续性](../../examples/r1_multicontact/replay_multicontact.py#L187)
 
 ## 3. Agent 1、2 的输入
 
@@ -32,14 +32,14 @@
 | **手与相机** | 现有 `registered_hands.npz` 输出 `source_frames[N]`、`timestamps_s[N]`、`world_joints[N,H,J,3]`、`valid[N,H]`、`filled[N,H]`、`contact_logits`。(H) 为手槽数，(J) 为关节数。显式登记手槽顺序、关节名、可见性来源和接触分数含义。ViDiHand2 或官方手关节以同样语义对齐，分数来源独立保留。 |
 | **物体与支撑观测** | 按同一源帧的 `object_id`、`T_world_object`、观察／补帧／缺失及对象资产引用。每个任务窗口登记原支撑与目标支撑的 ID 和对应证据。当前运行器支持单个动态任务物体与多个静态支撑，双手可引用同一任务物体。 |
 
-现有相机注册、支撑加载与重建验证入口见 [观测注册](../../examples/egoexplore/video_to_r1/register_video_observations.py#L80) · [资产加载](../../examples/r1_multicontact/replay_multicontact.py#L68)。
+现有相机注册、支撑加载与重建验证入口见 [观测注册](../../pipeline/agent2/hand/register_video_observations.py) · [资产加载](../../pipeline/agent3/stage2/replay_multicontact.py)。
 
 ## 4. Stage 0、1、2 逐字段交接
 
 ### Stage 0 冻结原重定向
 
 - 必需核心数组沿用 `src_frames[N]`、`video_fps`、`playback_fps`、`base_se2[N,3]`、`T_world_pad[N,4,4]`、`grip[N,2]`、`T_world_object[N,4,4]`、`object_visible[N]`、`hand_observed[N]`、`object_observed[N]`。给 Stage 1 交接时也提供 `object_ids[N]`。
-- 双手交接保留右手旧字段和 `T_world_pad_left[N,4,4]`、`left_pad_valid[N]`、`grip_left[N,2]`。每侧分别记录观测、短间隔补帧和不可用掩码，缺手时该侧显式无效。单手交互仍保留另一手的观测及目标。现有代码已有左手重组、冻结、预检和按手侧合并入口；每条实际加载的左手数据由运行回执确认。4D-HOF 当前原生导出使用右手 MANO，左窗需独立验收。旧验证器将 `hand_filled` 推成 `~hand_observed`，三态观测由上游独立掩码和清单补齐。冻结审计用实际源帧、观察掩码、标定与轨迹哈希。 [Stage 0 写出](../../scripts/stage0_trace.py#L201)
+- 双手交接保留右手旧字段和 `T_world_pad_left[N,4,4]`、`left_pad_valid[N]`、`grip_left[N,2]`。每侧分别记录观测、短间隔补帧和不可用掩码，缺手时该侧显式无效。单手交互仍保留另一手的观测及目标。现有代码已有左手重组、冻结、预检和按手侧合并入口；每条实际加载的左手数据由运行回执确认。4D-HOF 当前原生导出使用右手 MANO，左窗需独立验收。旧验证器将 `hand_filled` 推成 `~hand_observed`，三态观测由上游独立掩码和清单补齐。冻结审计用实际源帧、观察掩码、标定与轨迹哈希。 [Stage 0 写出](../../pipeline/agent3/stage0/stage0_trace.py#L201)
 
 ### Stage 1 交接窗口并生成执行 pair
 
@@ -59,4 +59,10 @@
 
 逐帧 CSV 以 `source_frame` 为主键，同一帧有左右手时加 `hand_side`，追加 `sim_time_s`、`object_id`、`window_id`、观测状态、原支撑与目标支撑、位置误差 mm、旋转误差 °、净空 mm、接触冲量 N·s、实际开爪与碰撞。缺测留空并保留掩码。JSON verdict 对 Stage 0、Stage 1、Stage 2 跟随和 Stage 2 物理各给状态、首个失败源帧、实测值、门槛与证据。渲染标明黑线为冻结 Stage 0、红线为实际指垫。只有通过物理验收的训练导出才能标记 `training_data_pass`。
 
-读取先校验帧号、shape、单位、矩阵、对象与支撑身份，再校验窗口范围和资产／pair 哈希，最后读取物理及视频。已有记录可按映射复用，缺来源或字段时标出缺项。 [Agent 3 的通过条件](../workflow/mobile/contract.md#agent-3-统一验收表) · [既有训练导出](../../scripts/robotwin_r1_duck_dataset.py#L193)
+读取先校验帧号、shape、单位、矩阵、对象与支撑身份，再校验窗口范围和资产／pair 哈希，最后读取物理及视频。已有记录可按映射复用，缺来源或字段时标出缺项。 [Agent 3 的通过条件](../workflow/mobile/contract.md#agent-3-统一验收表) · [既有桌面导出](../../scripts/legacy_examples/vlm/robotwin_r1_duck_dataset.py)
+
+## 下游 episode
+
+A1–3 的 NPZ、CSV 与判定保留为物理执行的来源记录。A5 把同次执行的图像、动作、实测状态、物体和子步接触按时钟打包。7 号和 [Chairbottle](../../outputs/experiments/chairbottle-episode-20261202/chairbottle/REPORT.md) 各有可读回 HDF5；后者采用物理执行行索引、双臂有效掩码、具名支撑冲量与整段 MP4。[字段表、可下载样本与读回命令](../plan/deepplan/agent5_robotwin_eval.md)
+
+显式归一化场景时，Stage 0 到执行 pair 保留 `spatial_scale_factor` 与 `spatial_geometry_sha256`。外部世界系相机通常来自原始注册；已有匹配几何标识的相机沿用原值。相机文件的源视频 SHA 和世界标识参与校验。R1 关节位置、开口与工具安装继续使用其自身标定。 [尺度对齐计划](../plan/camera_mobile_sim.md#尺度与相机联合对齐)

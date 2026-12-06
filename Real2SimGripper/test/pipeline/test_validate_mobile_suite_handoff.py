@@ -1,6 +1,9 @@
 import csv
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -23,6 +26,28 @@ class HandoffGateTests(unittest.TestCase):
         (package / "paired_targets.npz").write_bytes(b"pair")
         (package / "geometry.json").write_text("{}")
         return {"stage0": str(stage0), "package": str(package), "video": str(video)}
+
+    def test_input_check_reports_cases_after_a_missing_video(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            spec = self.make_case(root)
+            (root / "package/geometry.json").write_text('{"objects": {}, "supports": {}}')
+            manifest = root / "suite.json"
+            manifest.write_text(json.dumps({"cases": {
+                "missing": dict(spec, video=str(root / "missing.mp4")), "ready": spec}}))
+            cmd = [sys.executable, validator.__file__, str(manifest)]
+            checked = subprocess.run(cmd + ["--check-inputs"], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 2)
+            self.assertIn("missing: FAIL: missing video", checked.stderr)
+            self.assertIn("ready: 0 geometry asset files checked", checked.stdout)
+            out = root / "output"
+            entry = Path(validator.__file__).with_name("run_mobile_suite.sh")
+            env = dict(os.environ, R1_SUITE_MANIFEST=str(manifest), R1_RUN_ROOT=str(out),
+                       R1_PY=sys.executable)
+            run = subprocess.run(["bash", str(entry), "physics", "1"], env=env,
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2)
+            self.assertFalse(out.exists())
 
     def args(self, out, **overrides):
         values = dict(phase="both", out=Path(out), plan_camera_stance=False,
@@ -101,6 +126,20 @@ class HandoffGateTests(unittest.TestCase):
                               "station_approval": str(approval_path),
                               "contact_stations": str(stations_path)}
         return spec, case, metrics, metrics_path, approval, approval_path, csv_path, stations_path
+
+    def test_preflight_camera_is_opt_in_and_uses_registered_track(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec = self.make_case(root)
+            spec["registered_cameras"] = str(root / "registered.npz")
+            out = root / "out"
+            out.mkdir()
+            for active in (False, True):
+                with patch.object(validator, "run_command", return_value=0) as run:
+                    validator.validate_case(str(active), spec, self.args(out, phase="preflight", follow_camera=active))
+                command = run.call_args.args[0]
+                self.assertEqual(str(command[command.index("--source-cameras") + 1]), spec["registered_cameras"])
+                self.assertEqual("--follow-camera" in command, active)
 
     def test_both_never_falls_through_to_frozen_pair_after_pass_or_failure(self):
         for preflight_exit in (0, 1):
@@ -200,6 +239,22 @@ class HandoffGateTests(unittest.TestCase):
                 spec, case, Path(spec["stage0"]), Path(spec["video"]), Path(spec["package"]),
                 None, self.args(temp), 0)
             self.assertTrue(any("stage0_0_csv SHA-256" in item for item in blockers))
+
+    def test_valid_left_targets_require_covered_passing_fk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            spec, case, metrics, metrics_path, approval, approval_path, *_ = self.make_promotion_evidence(temp)
+            stage0 = Path(spec["stage0"])
+            np.savez(stage0, src_frames=np.array([31, 33]), T_world_pad_left=np.tile(np.eye(4), (2, 1, 1)),
+                     left_pad_valid=np.array([False, True]))
+            for left, message in [(None, "left FK evidence"),
+                                  ({"left_fk_valid_rows": 1, "left_target_to_fk_mm": {"p95": 1., "max": 1.},
+                                    "left_target_to_fk_deg": {"p95": 95., "max": 115.}}, "left SO(3) orientation residual")]:
+                with self.subTest(message=message):
+                    metrics["bimanual"] = left
+                    metrics_path.write_text(json.dumps(metrics))
+                    blockers, _ = validator.promotion_blockers(
+                        spec, case, stage0, Path(spec["video"]), Path(spec["package"]), None, self.args(temp), 0)
+                    self.assertTrue(any(message in b for b in blockers))
 
     def test_stage2_pair_may_equal_stage1_when_identity_chain_matches(self):
         with tempfile.TemporaryDirectory() as temp:

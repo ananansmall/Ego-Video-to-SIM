@@ -14,6 +14,31 @@ from source_video import verify_source_video
 MANO_TO_OPENPOSE = (0, 13, 14, 15, 16, 1, 2, 3, 17, 4, 5, 6, 18, 10, 11, 12, 19, 7, 8, 9, 20)
 
 
+def camera_intrinsics(ef, frames, height, width):
+    root_K = ef.get("root_intrinsics") or {}
+    if root_K.get("source") == "external":
+        if not np.array_equal(root_K["frame_indices"], frames):
+            raise ValueError("External camera intrinsics have a different source frame axis")
+        K = root_K["K_full"].double().numpy().copy()
+        intrinsic_valid = root_K["valid_full"].bool().numpy()
+        input_h, input_w = root_K["image_size_hw"]
+        intrinsic_source = "same-video external calibration"
+    else:
+        K = ef["intrinsics_K_full"].double().numpy().copy()
+        intrinsic_valid = ef["intrinsics_K_full_valid"].bool().numpy()
+        input_h, input_w = ef["image_size_hw"]
+        intrinsic_source = "EgoFound3R intrinsics"
+    if (K.shape != (len(frames), 3, 3) or intrinsic_valid.shape != frames.shape or not intrinsic_valid.all()
+            or min(input_h, input_w) <= 0 or not np.isfinite(K).all()
+            or np.any(K[:, [0, 1], [0, 1]] <= 0)
+            or not np.allclose(K[:, [0, 1, 2, 2, 2], [1, 0, 0, 1, 2]], [0, 0, 0, 0, 1])):
+        raise ValueError("Every source frame needs valid pinhole intrinsics in the EgoFound3R image")
+    # EgoFound3R uses a full-frame resize with no crop or translation.
+    K[:, 0] *= width / input_w
+    K[:, 1] *= height / input_h
+    return K, intrinsic_source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", type=Path, required=True)
@@ -26,7 +51,7 @@ def main():
     from vidihand_v2.inference import load_model
 
     ef = torch.load(args.ef3r, map_location="cpu", weights_only=True)
-    video_sha256 = verify_source_video(args.video, ef)
+    video_sha256 = verify_source_video(args.video, ef, args.ef3r)
     frames = ef["source_frame_indices"].long().numpy()
     timestamps = ef["timestamps_sec"].double().numpy()
     rgb = load_video(args.video)
@@ -38,28 +63,8 @@ def main():
     if not np.isfinite(fps) or fps <= 0:
         raise ValueError("EgoFound3R has no positive source FPS")
 
-    root_K = ef.get("root_intrinsics") or {}
-    if root_K.get("source") == "external":
-        if not np.array_equal(root_K["frame_indices"], frames):
-            raise ValueError("External camera intrinsics have a different source frame axis")
-        K = root_K["K_full"].double().numpy()
-        intrinsic_valid = root_K["valid_full"].bool().numpy()
-        input_h, input_w = root_K["image_size_hw"]
-        intrinsic_source = "same-video external calibration"
-    else:
-        K = ef["intrinsics_K_full"].double().numpy()
-        intrinsic_valid = ef["intrinsics_K_full_valid"].bool().numpy()
-        input_h, input_w = ef["image_size_hw"]
-        intrinsic_source = "EgoFound3R intrinsics"
     height, width = rgb.shape[1:3]
-    if (K.shape != (len(rgb), 3, 3) or intrinsic_valid.shape != frames.shape or not intrinsic_valid.all()
-            or min(input_h, input_w) <= 0 or not np.isfinite(K).all()
-            or np.any(K[:, [0, 1], [0, 1]] <= 0)
-            or not np.allclose(K[:, [0, 1, 2, 2, 2], [1, 0, 0, 1, 2]], [0, 0, 0, 0, 1])):
-        raise ValueError("Every source frame needs valid pinhole intrinsics in the EgoFound3R image")
-    # EgoFound3R uses a full-frame resize with no crop or translation.
-    K[:, 0] *= width / input_w
-    K[:, 1] *= height / input_h
+    K, intrinsic_source = camera_intrinsics(ef, frames, height, width)
     video = load_sample(rgb, dict(K=K, source_frame_ids=frames, fps=fps, size=(width, height)))
     logits = ef["joint_contact_logits"].float().numpy()
     contact_valid = ef["hand_metric_valid_full"].bool().numpy()

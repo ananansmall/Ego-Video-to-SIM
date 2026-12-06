@@ -18,8 +18,38 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "pipeline/shared"), str(ROOT / "pipeline/agent3/stage0"), str(ROOT / "pipeline/agent3/stage2")]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from r1_head_view import HEAD_FOV_Y, HEAD_WIDTH, HEAD_HEIGHT
 from cb_large_range_sim import rg
 from replay_multicontact import add_object, add_supports, asset, resolved_supports
+
+
+def underlay_coplanar_ground_visual(scene, scene_visual):
+    """Use the registered floor where it exists and keep a visual backdrop beyond it."""
+    if Path(scene_visual).suffix.lower() not in (".glb", ".gltf"):
+        return False
+    import trimesh
+
+    model = trimesh.load(scene_visual, force="scene")
+    for node in model.graph.nodes_geometry:
+        if node.lower().split("_", 1)[0] != "floor":
+            continue
+        transform, mesh = model.graph[node]
+        vertices = model.geometry[mesh].vertices
+        z = vertices @ transform[2, :3] + transform[2, 3]
+        if np.max(np.abs(z)) > .0001:
+            continue
+        ground, = [actor for actor in scene.get_all_actors() if actor.name == "ground"]
+        drawing, = [part for part in ground.components if hasattr(part, "render_shapes")]
+        plane, = drawing.render_shapes
+        pose = plane.get_local_pose()
+        # SAPIEN locks shape poses after attachment. Use a separate visual-only
+        # actor 1 mm lower; the actual PhysX plane stays at its original height.
+        builder = scene.create_actor_builder()
+        builder.add_plane_visual(sapien.Pose(p=[0., 0., -.001], q=pose.q), [10, 10, 10])
+        builder.build_static(name="ground_visual_underlay")
+        drawing.visibility = 0.
+        return True
+    return False
 
 
 def draw_pad_path(picture, camera, positions, color):
@@ -39,13 +69,13 @@ def draw_pad_path(picture, camera, positions, color):
         cv2.circle(picture, head, 3, color, -1, cv2.LINE_AA)
 
 
-def read_source_cameras(path, frames, source):
+def read_source_cameras(path, frames, source, *, spatial=None, geometry=None):
     from stage0_spatial import load_source_cameras
     from stage0_trace import sha256
 
     if source is None:
         raise ValueError("Source camera tracks require the original source video")
-    return load_source_cameras(path, frames, sha256(source))
+    return load_source_cameras(path, frames, sha256(source), spatial=spatial, geometry=geometry)
 
 
 def registered_camera_intrinsics(npz_path):
@@ -117,7 +147,13 @@ def render(package, output, source=None, stage0=None, registered_cameras=None, s
         pair_frames = targets["src_frames"]
         ids = np.asarray(targets["object_ids"]).astype(str)
         source_fps = float(targets["video_fps"])
-    meta = json.loads((package/"geometry.json").read_text())
+        spatial = {key: targets[key] for key in ("spatial_geometry_sha256", "spatial_scale_factor")
+                   if key in targets}
+    geometry = (package/"geometry.json").read_bytes()
+    if "spatial_geometry_sha256" in spatial:
+        if hashlib.sha256(geometry).hexdigest() != str(spatial["spatial_geometry_sha256"].item()):
+            raise ValueError("Render geometry differs from the frozen Stage 0 scale")
+    meta = json.loads(geometry)
     trace_path = output/"multicontact_trace.npz"
     with np.load(trace_path, allow_pickle=False) as trace:
         frames = trace["source_frames"].copy()
@@ -171,8 +207,10 @@ def render(package, output, source=None, stage0=None, registered_cameras=None, s
     add_supports(scene, supports_for_render, material, float(meta.get("support_height_m", .045)))
     if "scene_visual" in meta:
         builder = scene.create_actor_builder()
-        builder.add_visual_from_file(str(asset(package, meta["scene_visual"])))
+        scene_visual = asset(package, meta["scene_visual"])
+        builder.add_visual_from_file(str(scene_visual))
         builder.build_static(name="source_scene_visual")
+        underlay_coplanar_ground_visual(scene, scene_visual)
     body = add_object(scene, package, object_id, meta["objects"][object_id],
                       objects[0], material)
     front, side, overhead = [
@@ -181,7 +219,7 @@ def render(package, output, source=None, stage0=None, registered_cameras=None, s
     # GalaxeaManipSim galaxea_sim/robots/r1.py::_add_sensors, scaled to video resolution.
     optical_mount = sapien.Pose([0, 0, 0], [.5, .5, -.5, .5])
     head = scene.add_mounted_camera("head", robot.find_link_by_name("zed_link").entity,
-                                    optical_mount, 480, 270, np.deg2rad(68.99805528259), .001, 30.)
+                                    optical_mount, HEAD_WIDTH, HEAD_HEIGHT, HEAD_FOV_Y, .001, 30.)
     wrist_pitch = sapien.Pose()
     wrist_pitch.set_rpy([np.deg2rad(-10), 0, 0])
     wrist_link = robot.find_link_by_name("right_realsense_link")
@@ -189,7 +227,7 @@ def render(package, output, source=None, stage0=None, registered_cameras=None, s
     hand = scene.add_mounted_camera("right_wrist", wrist_link.entity, wrist_mount,
                                     480, 360, np.deg2rad(44.5846756133851), .001, 30.)
     head.set_fovx(np.deg2rad(100.83704311108994))
-    head.set_fovy(np.deg2rad(68.99805528259))
+    head.set_fovy(HEAD_FOV_Y)
     hand.set_fovx(np.deg2rad(55.702802294064554))
     hand.set_fovy(np.deg2rad(44.5846756133851))
     centers = np.array([d["center"] for d in supports.values()], dtype=float)
@@ -205,9 +243,11 @@ def render(package, output, source=None, stage0=None, registered_cameras=None, s
     source_valid = np.zeros(len(frames), bool)
     source_in_world = registered_cameras is not None
     if source_cameras is not None:
-        source_poses, source_valid, source_in_world = read_source_cameras(source_cameras, frames, source)
+        source_poses, source_valid, source_in_world = read_source_cameras(
+            source_cameras, frames, source, spatial=spatial, geometry=meta)
     elif registered_cameras is not None:
-        source_poses, source_valid, source_in_world = read_source_cameras(registered_cameras, frames, source)
+        source_poses, source_valid, source_in_world = read_source_cameras(
+            registered_cameras, frames, source, spatial=spatial, geometry=meta)
         if not source_in_world:
             raise ValueError("Registered rendering requires T_world_camera in the simulation world")
     # round3: render the same simulation state from the registered source cameras

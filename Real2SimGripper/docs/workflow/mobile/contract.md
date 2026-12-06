@@ -1,6 +1,8 @@
 # R1 视频到仿真 · 场景、手部与 Stage 0–2 交接
 
-更新于 2026-11-26。本文定义模块边界与验收。交接文件、字段、单位与形状见 [数据格式 v1](../../data/format.md)。每次运行的实测值、产物与复现命令另见 [五样本报告](../../../examples/r1_multicontact/runs/five-case-review/REPORT.md)。 下一轮任务与目录见 [现行管线总览](../../00_管线总览.md)，历史负例见 [失败归档](../../archive/mobile_pipeline_failures.md)。
+当前文件名与接收方见[交接契约](../agent_handoffs.md)及[数据格式](../../data/format.md)。本页较早的 run 路径保留其历史来源；发布版可读证据以当前报告链接为准。
+
+更新于 2026-11-26。本文定义模块边界与验收。交接文件、字段、单位与形状见 [数据格式 v1](../../data/format.md)。每次运行的实测值、产物与复现命令另见 [已发布五样本报告](../../../outputs/experiments/mobile-iteration-20261203/REPORT.md)。 下一轮任务与目录见 [现行管线总览](../../00_管线总览.md)，历史负例见 [失败归档](../../archive/mobile_pipeline_failures.md)。
 
 ## 1. 三部分各自负责什么
 
@@ -37,7 +39,7 @@ A、B、C 分别对应规划的 `pipeline/agent1/`、`agent2/`、`agent3/`。Age
 ## 3. B · 三维手、接触证据与 R1 映射
 
 - **两路输出**。生产链以 ViDiHand2 为双手 3D 的优先输入，输出左右手相机系关节与有效性。EgoFound3R 负责产生接触候选和源帧证据，其 3D 手只用于独立拟合对照。官方 GT 走独立验收入口，按字段登记来源。候选窗需要同帧手、物体 ID、网格相对几何与运动证据确认。保留两路的独立可见性，哪个字段缺失就标出哪个字段。
-- **交接数据**。逐帧保存源帧、时间戳、手侧、关节语义、相机标定和世界变换，区分直接观测、补帧、缺失。接触保存原始分数及定义、手侧、物体 ID、起止帧和证据。用同帧变换把 3D 手和物体转进 A 的世界系，位置应用带尺度变换，旋转只应用正交旋转。映射时逐项核对腕点、拇指与食指顺序、闭合轴符号、工具偏置和开口。R1 当前指垫中心的工具偏置约 36.9 mm，三维叠加和物理回读须用同一口径。代码见 [观测注册](../../../examples/egoexplore/video_to_r1/register_video_observations.py#L50)、[R1 工具轴映射](../../../scripts/large_range_track.py#L1569)。
+- **交接数据**。逐帧保存源帧、时间戳、手侧、关节语义、相机标定和世界变换，区分直接观测、补帧、缺失。接触保存原始分数及定义、手侧、物体 ID、起止帧和证据。用同帧变换把 3D 手和物体转进 A 的世界系，位置应用带尺度变换，旋转只应用正交旋转。映射时逐项核对腕点、拇指与食指顺序、闭合轴符号、工具偏置和开口。R1 当前指垫中心的工具偏置约 36.9 mm，三维叠加和物理回读须用同一口径。代码见 [观测注册](../../../examples/egoexplore/video_to_r1/register_video_observations.py#L50)、[R1 工具轴映射](../../../pipeline/agent3/stage2/large_range_track.py#L1569)。
 - **已测边界**。HOT3D `002088` 同一段 150 帧对照中，候选接触帧上的 R1 几何指垫中心 P95，左手从 EgoFound3R 的 149.2 降到 ViDiHand2 的 29.9 mm，右手从 61.7 降到 55.2 mm。右手有 145.7° 的全姿态 P95 尾部误差，需查轴符号和连续性。该片属于 `train_aria`，可用于诊断映射，通用性另测。EgoFound3R 有远离静置杯的高接触分数案例，因此分数用作候选，结合物体几何确认。证据见 [HOT3D Stage 0 与接触窗对照](../../../examples/r1_multicontact/runs/five-case-review/vidihand2/hot3d-002088.4H9h9Gyv/stage012-analysis.eznrUh9G/REPORT.md)。
 - **待接**。公共入口已有 EgoFound3R、RAS 和注册步骤。Stage 0 仍需样本配置，Stage 1 仍需原重定向 pair 与 AGILE 窗产物。ViDiHand2 到公共注册的适配及其下游物理对照待验证。优先验证同时间轴、关节顺序及双手完整性，再做换手源的 A/B。代码入口见 [运行依赖与缺件判定](../../../examples/egoexplore/video_to_r1/run_pipeline.py#L457)。
 
@@ -102,7 +104,7 @@ A、B、C 分别对应规划的 `pipeline/agent1/`、`agent2/`、`agent3/`。Age
 - `source_cameras` 绑定原片哈希和同一源帧。确认该相机文件已进入物理包的米制世界时可以设置 `source_cameras_in_r1_world: true`。原始 RAS 只提供相对 yaw 和 pitch。短间隔在 IK 内插值，原始观测掩码始终保留。登记以 yaw、pitch、x、y、z 排列的目标，XY 比高度权重大。机构自由度和接触锁共同决定可达范围。Stage 2 在初始全身规划、搬运和下放重规划使用该参考，接触重解保留原执行门控。
 - `robot_head.mp4` 直接从模型的头部 ZED 挂载出图。右腕成片保留 RealSense 的光心和光轴，按重力校正滚转，靠近竖直视线时沿用原安装姿态。旧名 `robot_fpv.mp4` 沿用右腕兼容输出。
 
-[Stage 0 空间预处理](../../../scripts/stage0_spatial.py) · [Stage 1 冻结交接](../../../pipeline/agent3/stage1/merge_agile_contact_windows.py) · [全身 IK](../../../scripts/large_range_track.py) · [Stage 2 真实执行](../../../pipeline/agent3/stage2/replay_multicontact.py) · [正式渲染](../../../pipeline/agent3/stage2/render_multicontact.py)
+[Stage 0 空间预处理](../../../pipeline/agent3/stage0/stage0_spatial.py) · [Stage 1 冻结交接](../../../pipeline/agent3/stage1/merge_agile_contact_windows.py) · [全身 IK](../../../pipeline/agent3/stage2/large_range_track.py) · [Stage 2 真实执行](../../../pipeline/agent3/stage2/replay_multicontact.py) · [正式渲染](../../../pipeline/agent3/stage2/render_multicontact.py)
 
 ### 同输入相机约束对照
 

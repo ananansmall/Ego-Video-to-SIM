@@ -99,9 +99,10 @@ class PairReleaseAdapter:
         self.gates = CycleGates(stable_frames)
 
     def update(self, frame, support_impulses, support_thresholds, bilateral,
-               withdrawal_clear, release_intent=False):
+               withdrawal_clear, release_intent=False, effective_support=None):
         object_id = self.targets["object_ids"][frame].item()
-        support_id = self.targets["support_ids"][frame].item()
+        support_id = (self.targets["support_ids"][frame].item()
+                      if effective_support is None else effective_support)
         if support_id in ("", None):
             return False
         key = (object_id, support_id)
@@ -168,6 +169,13 @@ def self_check():
     for row, expected in enumerate([False, False, False, True, False]):
         pair_key = ("object", pair["support_ids"][row])
         assert adapter.update(row, {pair_key: 1.2}, {pair_key: 1.}, {pair_key: True}, False) == expected
+
+    adapter = PairReleaseAdapter(pair)
+    runtime_key = ("object", "initial")
+    for row, expected in enumerate([False, False, False, True, True]):
+        assert adapter.update(row, {runtime_key: 1.2}, {runtime_key: 1.},
+                              {runtime_key: True}, False, effective_support="initial") == expected
+    assert pair["support_ids"][1] == "destination"
 
 
 if __name__ == "__main__":

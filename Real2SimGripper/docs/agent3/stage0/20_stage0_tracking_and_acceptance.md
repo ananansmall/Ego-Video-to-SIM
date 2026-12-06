@@ -310,3 +310,9 @@ DGX56 筛查本地 10 条 HOT3D Aria 原片，选 clip-002088 F0–19 的同一�
 在同一 30 Hz 时间网格按 UmeTrack 腕坐标比较。逐腕独立平滑后的最大相对腕姿变化为 87.02 mm / 26.85°。平滑杯子并固定两只手在 F0 的杯系腕姿，可以按构造维持双腕相对刚性，左/右实际腕部观测的 RMS 偏差分别增到 45.1 mm / 25.9° 和 20.4 mm / 13.4°。两个手接触同一目标可作为接触约束的证据，整段恒定杯系腕姿在此窗口不成立。该对照验证运动学，未运行双臂 R1 物理。
 
 - [同源三相机关键帧](/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/r1_multicontact/runs/shared-time-20261117/bimanual/clip002088_source_montage.jpg) · [逐帧接触几何](/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/r1_multicontact/runs/shared-time-20261117/bimanual/clip002088_object8_geometry.csv) · [双腕 A/B 与原片误差](/cto_studio/linzhengan/3d_ws/Real2SimGripper/examples/r1_multicontact/runs/shared-time-20261117/bimanual/clip002088_umetrack_ab_closure.json)
+
+### 同源手观测到夹爪的尺度
+
+先将手部接触点、物体网格和相机外参配准到同一 VGGT 世界，留出同帧检查手物接触及场景深度。Stage 0 的 `scene_scale.hand_to_gripper` 接收经核对的同世界对应跨度。提供 `registered_geometry_sha256`、`hand_contact_span_map`、`gripper_pad_span_m`、`max_usable_pad_span_m`、`max_span_residual_m`，以及上层 `evidence`。目标跨度取 R1 指垫对应的已测工作距离。多个匹配跨度的比例取中位数，若不服从同一尺度或超过有效开口则拒绝。统一缩放网格、支撑、手物轨迹平移、底盘 XY 与注册相机平移。头高从 R1 FK 获取。旧版以实测支撑高度作尺度锚的入口仍可用。
+
+Chairbottle 的同源 VGGT 相机存在，部署家具做过逐物体修补，旧手轨迹跨链配准未过。继续使用该包做执行诊断时保持原尺度，请在原图同源深度中验证新的手物注册后再提交上述跨度。[实测证据](../../../outputs/experiments/observed-hand-object-20261204/REPORT.md#2026-12-06-vggt-相机轨迹手到夹爪尺度与公共入口整段对照)

@@ -37,10 +37,11 @@ from cb_large_range_sim import _build_scene, bp, lrt, rg
 from cycle_gate import PairReleaseAdapter, ReleaseGate
 from pair_handoff import check_handoff
 from release_clearance import carry_support_clearance, tool_support_lift, withdrawal_direction
-from contact_replay_policy import (anchored_carry_reference, body_support_clearance, contact_plan, lead_stations,
+from contact_replay_policy import (anchored_carry_reference, body_support_clearance, bounded_pad_step,
+                                   bounded_release_rejoin, contact_plan, lead_stations,
                                    independent_rest_window, measured_jaw_opening,
                                    aperture_state_edges, protected_transport, right_aperture,
-                                   source_carry_phase, station_ready)
+                                   passive_release_bounds, retarget_station, slip_preload_width, source_carry_phase, station_ready)
 
 
 def asset(package, name):
@@ -354,6 +355,7 @@ def grasp_candidates(package):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--fixed-base", action="store_true", help="Lock the physical base and solve at the first supplied station")
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--stable-support-frames", type=int, default=3)
@@ -364,16 +366,37 @@ def main():
                         help="Probe actual contacts, then replan the same pair with contact-aware transport")
     parser.add_argument("--carry-path", choices=("endpoint", "reference", "source"), default="endpoint",
                         help="Carry from measured pickup to final pose, or follow the frozen object path")
+    parser.add_argument("--follow-base-route", action="store_true",
+                        help="Solve the arms against the supplied time-aligned SE(2) base trajectory")
     parser.add_argument("--carry-corridor", action="store_true",
                         help="Solve source carry with body clearance and locally retime tracking lag")
-    parser.add_argument("--scene-geometry-correction", action="store_true",
-                        help="Use mesh-backed local support clearance and seat pose for this run")
+    parser.add_argument("--preserve-source-carry-geometry", action="store_true",
+                        help="Blend source carry only at the seams and locally slow on measured lag")
+    parser.add_argument("--local-source-carry-height", action="store_true",
+                        help="Schedule source carry Z lift from swept clearance and terminal hover")
+    correction = parser.add_mutually_exclusive_group()
+    correction.add_argument("--scene-geometry-correction", action="store_true",
+                            help="Use local support clearance and adjust mesh-backed seating")
+    correction.add_argument("--mesh-backed-geometry", action="store_true",
+                            help="Enable the same correction only when every named task support has a collision mesh")
     parser.add_argument("--evidence-withdrawal-rejoin", action="store_true",
                         help="Rebase the source hand withdrawal on the measured released pose")
     parser.add_argument("--acquire-clearance", action="store_true",
                         help="Settle at authored close events and prove physical lift in the same grasp")
+    parser.add_argument("--continuous-seat-ik", action="store_true",
+                        help="Keep the measured IK branch during settled, loaded descent")
+    parser.add_argument("--carry-slip-feedback", action="store_true",
+                        help="Use measured downward object slip to preload a registered right-hand pinch in flight")
     parser.add_argument("--smooth-lift", action="store_true",
                         help="Retime from physical support unloading through lift confirmation")
+    parser.add_argument("--rest-before-source-rejoin", action="store_true",
+                        help="Clear the released object, verify a second of support, then rejoin with bounded steps")
+    parser.add_argument("--continuous-release-rejoin", action="store_true",
+                        help="Use previous wrist commands to bound clear retreat and route the return around the released object")
+    parser.add_argument("--replay-release-source-tail", action="store_true",
+                        help="After the final independent rest, follow the remaining source withdrawal in order")
+    parser.add_argument("--keep-torso-on-withdrawal", action="store_true",
+                        help="Keep the seated torso command and take bounded arm-only steps after release")
     parser.add_argument("--settled-release", action="store_true",
                         help="Slow seated placement, transfer load gradually, then take a measured clear retreat")
     parser.add_argument("--measured-lock-rejoin", action="store_true",
@@ -384,6 +407,25 @@ def main():
                         help="Same-source camera extrinsics for a frozen pair")
     parser.add_argument("--no-head-ik", action="store_true",
                         help="Record camera reference and measured head pose with its IK cost disabled")
+    parser.add_argument("--record-lower-ik", action="store_true", help="Save the unmodified continuous lowering solution for FK audit")
+    parser.add_argument("--preflight-ik-seed", type=Path,
+                        help="Use a same-pair Stage 0 bilateral plan as the base route and bounded IK seeds")
+    parser.add_argument("--refit-passive-wrist", action="store_true",
+                        help="Refit the observed non-holding left wrist after right-arm or torso overrides")
+    parser.add_argument("--reserve-passive-release-joints", action="store_true",
+                        help="Keep the passive arm on its continuous IK branch inside mechanical stops during release")
+    parser.add_argument("--record-issued-drives", action="store_true",
+                        help="Record exact per-substep drive commands and initial state for independent replay")
+    parser.add_argument("--release-station-view", action="store_true",
+                        help="Screen release station yaw for endpoint reach and head visibility before transport")
+    parser.add_argument("--release-station-plan", type=Path,
+                        help="Verified bilateral and camera station receipt applied during source carry")
+    parser.add_argument("--distance-ramped-station", action="store_true",
+                        help="Ease the destination correction with translation progress, preserving stationary pivots")
+    parser.add_argument("--release-station-xy-offset-m", nargs=2, type=float, metavar=("DX", "DY"),
+                        help="Retime a world-frame XY shift into the source-carry release station")
+    parser.add_argument("--ik-object-gaze", nargs="?", choices=("whole", "carry", "carry-frustum", "release-frustum"), const="whole",
+                        help="Use the mounted camera objective in whole-body planning, optionally only during settled descent")
     parser.add_argument("--auto-grasp", action="store_true",
                         help="Physically screen mesh-aligned grasps before source-path replay")
     parser.add_argument("--progressive-motion", action="store_true",
@@ -397,9 +439,40 @@ def main():
     parser.add_argument("--config", type=Path, default=None,
                         help="Frozen shared Stage 2 policy JSON (round4/shared_stage2_config.json). "
                              "Only shared thresholds live here; per-sample geometry stays in the pair's geometry.json.")
+    parser.add_argument("--coordinate-release-arms", action="store_true",
+                        help="Approach the planned release with a 1 s gaze ramp, preserving both wrist targets")
     args = parser.parse_args()
+    if args.distance_ramped_station and not args.release_station_plan:
+        parser.error("--distance-ramped-station requires --release-station-plan")
+    if args.preflight_ik_seed and not args.follow_base_route:
+        parser.error("--preflight-ik-seed requires --follow-base-route")
+    if args.follow_base_route and (args.carry_path != "source" or args.fixed_base
+                                   or args.release_station_view or args.release_station_xy_offset_m is not None):
+        parser.error("--follow-base-route requires source carry and a supplied, unmodified base route")
+    posture_only = args.release_station_plan and json.loads(args.release_station_plan.read_text()).get("posture_only")
+    if args.release_station_plan and ((not args.follow_base_route and not posture_only)
+                                      or args.carry_path != "source" or not args.settled_release
+                                      or args.ik_object_gaze not in (None, "release-frustum") or args.config is None):
+        parser.error("--release-station-plan requires settled source-route replay and a physics config")
+    if args.release_station_view and (args.carry_path != "source" or args.fixed_base):
+        parser.error("--release-station-view requires a mobile base and --carry-path source")
+    if args.release_station_xy_offset_m is not None and (args.carry_path != "source" or args.fixed_base):
+        parser.error("--release-station-xy-offset-m requires a mobile base and --carry-path source")
+    if args.preserve_source_carry_geometry and (
+            args.carry_path != "source" or not (args.scene_geometry_correction or args.mesh_backed_geometry)):
+        parser.error("--preserve-source-carry-geometry requires source carry and scene clearance")
+    if args.local_source_carry_height and not args.preserve_source_carry_geometry:
+        parser.error("--local-source-carry-height requires --preserve-source-carry-geometry")
     if args.carry_corridor and args.carry_path != "source":
         parser.error("--carry-corridor requires --carry-path source")
+    if args.rest_before_source_rejoin and not args.settled_release:
+        parser.error("--rest-before-source-rejoin requires --settled-release")
+    if args.reserve_passive_release_joints and not (args.continuous_release_rejoin and args.refit_passive_wrist):
+        parser.error("--reserve-passive-release-joints requires continuous rejoin and passive wrist refit")
+    if args.continuous_release_rejoin and not args.rest_before_source_rejoin:
+        parser.error("--continuous-release-rejoin requires --rest-before-source-rejoin")
+    if args.replay_release_source_tail and not args.continuous_release_rejoin:
+        parser.error("--replay-release-source-tail requires --continuous-release-rejoin")
     if args.progressive_motion and not args.contact_policy:
         parser.error("--progressive-motion requires --contact-policy")
     shared = load_shared_config(args.config)
@@ -429,12 +502,27 @@ def main():
     if args.contact_policy:
         probe_out = out/"contact_probe"
         probe_args = copy.copy(args)
+        probe_args.record_issued_drives = False
         probe_args.carry_path = "endpoint"
         probe_args.scene_geometry_correction = False
+        probe_args.mesh_backed_geometry = False
         probe_args.evidence_withdrawal_rejoin = False
+        probe_args.rest_before_source_rejoin = False
+        probe_args.replay_release_source_tail = False
+        probe_args.continuous_release_rejoin = False
+        probe_args.reserve_passive_release_joints = False
         probe_args.settled_release = False
         probe_args.acquire_clearance = False
         probe_args.carry_corridor = False
+        probe_args.preserve_source_carry_geometry = False
+        probe_args.local_source_carry_height = False
+        probe_args.continuous_seat_ik = False
+        probe_args.carry_slip_feedback = False
+        probe_args.release_station_view = False
+        probe_args.release_station_plan = None
+        probe_args.coordinate_release_arms = False
+        probe_args.release_station_xy_offset_m = None
+        probe_args.ik_object_gaze = False
         probe_args.smooth_lift = False
         probe_args.auto_grasp = False
         probe_args.pink_acquire_ik = False
@@ -444,7 +532,9 @@ def main():
             if args.auto_grasp:
                 # Select the grasp before comparing transport paths, using the same lift trial.
                 trial_args = copy.copy(args)
+                trial_args.record_issued_drives = False
                 trial_args.carry_path = "source"
+                trial_args.release_station_xy_offset_m = None
                 trials = []
                 for idx, candidate in enumerate(grasp_candidates(args.package.resolve())):
                     trial_out = out/"grasp_trials"/f"{idx:02d}"
@@ -523,6 +613,59 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         if hashlib.sha256(geometry).hexdigest() != str(targets["spatial_geometry_sha256"].item()):
             raise ValueError("Physics scene differs from the frozen Stage 0 scale")
     meta = json.loads(geometry)
+    if args.release_station_xy_offset_m is not None:
+        xy_offset = np.asarray(args.release_station_xy_offset_m, float)
+        xy_limit = float(meta.get("base_reference_xy_tolerance_m", .35))
+        if (xy_offset.shape != (2,) or not np.isfinite(xy_offset).all()
+                or not np.isfinite(xy_limit) or xy_limit <= 0.
+                or np.linalg.norm(xy_offset) > xy_limit + 1e-9):
+            raise ValueError("release station XY offset must be finite and within the pair base-reference radius")
+    station_plan_path = getattr(args, "release_station_plan", None)
+    station_plan = None
+    station_pickup_grasp = None
+    if station_plan_path is not None:
+        raw_plan = station_plan_path.read_bytes()
+        station_plan = json.loads(raw_plan)
+        inputs = {
+            "pair_sha256": loaded_pair_sha256,
+            "geometry_sha256": hashlib.sha256(geometry).hexdigest(),
+            "physics_config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
+            "urdf_sha256": hashlib.sha256(Path(bp.R1_URDF).read_bytes()).hexdigest(),
+        }
+        if any(station_plan.get(name) != value for name, value in inputs.items()):
+            raise ValueError("Release station receipt does not bind this pair, geometry, config and robot")
+        selected = station_plan.get("selected")
+        if not selected or selected.get("status") != "eligible":
+            raise ValueError("Release station receipt has no eligible station")
+        station_delta = np.asarray(selected["offset_world_m_rad"], float)
+        nominal = np.asarray(station_plan["nominal_station_world_m_rad"], float)
+        station_torso = np.asarray(selected["torso_reference_rad"], float)
+        carry_station_torso = np.asarray(station_plan.get("carry_torso_reference_rad", station_torso), float)
+        if (station_delta.shape != (3,) or nominal.shape != (3,) or station_torso.shape != (4,) or carry_station_torso.shape != (4,)
+                or not np.isfinite(np.r_[station_delta, nominal, station_torso, carry_station_torso]).all()):
+            raise ValueError("Release station pose or torso reference is invalid")
+        station_goal_world = nominal + station_delta
+        pickup = station_plan.get("pickup_grasp")
+        if pickup is not None:
+            station_pickup_grasp = np.asarray(pickup["object_to_pad"], float)
+            if (station_pickup_grasp.shape != (4, 4) or not np.isfinite(station_pickup_grasp).all()
+                    or not np.allclose(station_pickup_grasp[3], [0, 0, 0, 1])
+                    or not np.allclose(station_pickup_grasp[:3, :3].T @ station_pickup_grasp[:3, :3],
+                                       np.eye(3), atol=1e-6)
+                    or np.linalg.det(station_pickup_grasp[:3, :3]) <= 0):
+                raise ValueError("Release station pickup grasp must be a finite rigid pose")
+        station_plan_sha = hashlib.sha256(raw_plan).hexdigest()
+    verify_signed_release_support = bool(
+        station_plan is not None and station_plan.get("verify_signed_release_support") is True)
+    rebase_all_arrivals = bool(
+        station_plan is not None and station_plan.get("rebase_all_arrivals") is True)
+    defer_regrasp = bool(station_plan and station_plan.get("defer_registered_regrasp"))
+    terminal_load_feedback = bool(station_plan and station_plan.get("terminal_load_feedback"))
+    terminal_transfer = bool(terminal_load_feedback and station_plan.get("terminal_transfer_on_load"))
+    protect_before_regrasp = bool(station_plan and station_plan.get("camera_after_verified_regrasp"))
+    if defer_regrasp and not (args.rest_before_source_rejoin and args.acquire_clearance
+                             and verify_signed_release_support):
+        raise ValueError("Deferred regrasp requires clearance, independent rest and signed release support")
     supports, objects = resolved_supports(package, meta["supports"]), meta["objects"]
     required = ("src_frames", "video_fps", "grip_states", "grip",
                 "T_world_pad", "T_world_object", "object_ids", "support_ids")
@@ -574,6 +717,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             if grip_left.shape != grip.shape or not np.isfinite(grip_left[left_valid]).all():
                 raise ValueError("grip_left must have two finite joint targets on each valid left row")
     execution_seed = None
+    parked_left = None
     if declared_handoff is not None:
         seed_bytes = (package/"execution_seed.npz").read_bytes()
         if hashlib.sha256(seed_bytes).hexdigest() != declared_handoff["seed_sha256"]:
@@ -583,6 +727,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 raise ValueError("Physical execution seed is on another source timeline")
             seed_base = seed["base_world_se2"]
             seed_arm = seed["arm_joints_rad"]
+            if "parked_left_rad" in seed:
+                parked_left = seed["parked_left_rad"]
         if (seed_base.shape != (n, 3) or seed_arm.shape != (n, 10)
                 or not np.isfinite(seed_base).all() or not np.isfinite(seed_arm).all()):
             raise ValueError("Physical execution seed has invalid base or joint data")
@@ -679,6 +825,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         support_fraction = float(meta.get("release_support_fraction", .5))
     if not 0 < support_fraction <= 1 or args.stable_support_frames < 1:
         raise ValueError("support fraction and stable frame count must be positive")
+    use_scene_geometry = args.scene_geometry_correction or (
+        args.mesh_backed_geometry and bool(active_supports)
+        and all(supports[name].get("collision_mesh") for name in active_supports))
 
     scene, robot = _build_scene(planar_base=True)
     if not np.isclose(scene.get_timestep(), 1/250):
@@ -719,7 +868,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         approach_clearance_m = (_probe_support_clearance(
         probe, frames, support_ids, supports,
         float(shared.get("physics_gates", {}).get("lift_clearance_mm", 0.)))
-        if args.scene_geometry_correction else np.zeros(n, dtype=float))
+        if use_scene_geometry else np.zeros(n, dtype=float))
     if np.any(approach_clearance_m > 0.):
         pad[:, 2, 3] += approach_clearance_m
         if plans:
@@ -742,9 +891,18 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             _open = float(joints[_j].get_limits()[0][1])
             q[_j] = _open
             joints[_j].set_drive_target(_open)
-        q[left] = rg.R1_LEFT_START
+        if parked_left is not None:
+            left_limits = bp._limits("left")
+            if (parked_left.shape != (len(left),) or not np.isfinite(parked_left).all()
+                    or np.any(parked_left < left_limits[:, 0]) or np.any(parked_left > left_limits[:, 1])):
+                raise ValueError("invalid parked left arm in execution seed")
+            q[left] = parked_left
     robot.set_qpos(q)
     limits = np.vstack((bp._limits("right"), [joints[i].get_limits()[0] for i in torso]))
+    if station_plan is not None:
+        torso_refs = np.stack((station_torso, carry_station_torso))
+        if np.any(torso_refs < limits[6:10, 0]) or np.any(torso_refs > limits[6:10, 1]):
+            raise ValueError("Screened torso reference exceeds mechanical limits")
     secondary = None
     left_fingers = [ji[f"left_gripper_finger_joint{i}"] for i in (1, 2)]
     if np.any(left_valid):
@@ -767,15 +925,23 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     w_ori = float(meta.get("ik_orientation_weight", 4.))
     if not np.isfinite(w_ori) or w_ori <= 0.:
         raise ValueError("ik_orientation_weight must be finite and positive")
+    drive_stiffness = np.full(len(joints), np.nan)
+    drive_damping = np.full(len(joints), np.nan)
+    drive_force_limit = np.full(len(joints), np.nan)
     for i, joint in enumerate(joints):
         if i in fingers or (grip_left is not None and secondary is not None and i in left_fingers):
             joint.set_drive_property(stiffness=finger_stiffness, damping=120., force_limit=28.)
+            drive_stiffness[i], drive_damping[i], drive_force_limit[i] = finger_stiffness, 120., 28.
         elif i in planar:
             joint.set_drive_property(stiffness=35000., damping=3000., force_limit=5000.)
+            drive_stiffness[i], drive_damping[i], drive_force_limit[i] = 35000., 3000., 5000.
         else:
             joint.set_drive_property(stiffness=2400., damping=150.)
+            drive_stiffness[i], drive_damping[i] = 2400., 150.
 
     base_ref = np.asarray(targets["base_reference_se2"], dtype=float) if "base_reference_se2" in targets else None
+    if base_ref is None and args.follow_base_route:
+        raise ValueError("following an authored base route requires base_reference_se2")
     if base_ref is None:
         # Fallback stance when the pair carries no base_reference_se2: stand behind the
         # pad line by the deepest support half-extent plus a fixed offset. The offset is
@@ -807,10 +973,36 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     elif yaw_convention in ("legacy", "incremental"):
         base_ref[:, :2] -= initial_xy
     # r1_relative: no-op (already relative)
+    preflight_ik_sha256 = trajectory_seed = None
+    if getattr(args, "preflight_ik_seed", None):
+        plan_bytes = args.preflight_ik_seed.read_bytes()
+        with np.load(io.BytesIO(plan_bytes), allow_pickle=False) as plan:
+            active_names = [joint.get_name() for joint in joints if joint.get_name() not in
+                            ("planar_joint_x", "planar_joint_y", "planar_joint_yaw")]
+            if (secondary is None or not manifest.is_file()
+                    or str(plan["pair_sha256"].item()) != loaded_pair_sha256
+                    or str(plan["trace_sha256"].item()) != _manifest_data.get("stage0_sha256")
+                    or not np.array_equal(plan["source_frames"], frames)
+                    or set(plan["joint_names"]) != set(active_names)
+                    or len(plan["joint_names"]) != len(active_names)):
+                raise ValueError("Preflight IK is not for this bilateral pair, timeline and R1 model")
+            mapping = {name: idx for idx, name in enumerate(plan["joint_names"])}
+            plan_q = plan["q_fk"]
+            plan_base = plan["base_world_se2"]
+            if (plan_q.shape != (n, len(active_names)) or plan_base.shape != (n, 3)
+                    or not (np.isfinite(plan_q).all() and np.isfinite(plan_base).all())):
+                raise ValueError("Preflight IK contains invalid base or joint values")
+            plan_arm = plan_q[:, [mapping[joints[idx].get_name()] for idx in arm]]
+        base_ref = plan_base - np.r_[initial_xy, initial_yaw]
+        trajectory_seed = np.c_[np.zeros((n, 3)), plan_arm]
+        preflight_ik_sha256 = hashlib.sha256(plan_bytes).hexdigest()
     base_ref[:, 2] = np.unwrap(base_ref[:, 2])
     station_phase = np.arange(n, dtype=float)
+    if args.fixed_base and "base_reference_se2" not in targets:
+        raise ValueError("--fixed-base requires a supplied initial station")
+    fixed_station = base_ref[0].copy() if args.fixed_base else None
     original_base_ref = base_ref
-    if plans:
+    if plans and not args.follow_base_route:
         width = grip.max(1)
         edges = np.flatnonzero(states[1:] != states[:-1])+1
         lookahead = max(1, round(.14*fps))
@@ -837,9 +1029,12 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     use_stage0_start = False
     if execution_seed is not None:
         startup_q = q.copy()
-        startup_q[planar] = seed_base[0]
-        seed_joints = np.clip(seed_arm[0], limits[:10, 0], limits[:10, 1])
-        startup_q[arm[:10]], startup_q[fingers] = seed_joints, open_width
+        startup_q[planar] = (seed_base[0] if trajectory_seed is None else plan_base[0])
+        startup_sel = arm[:10] if trajectory_seed is None else arm
+        startup_source = seed_arm[0] if trajectory_seed is None else plan_arm[0]
+        bounds = limits[:len(startup_sel)]
+        seed_joints = np.clip(startup_source, bounds[:, 0], bounds[:, 1])
+        startup_q[startup_sel], startup_q[fingers] = seed_joints, open_width
         original_root = robot.get_root_pose()
         robot.set_root_pose(sapien.Pose())
         robot.set_qpos(startup_q)
@@ -851,8 +1046,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         if use_stage0_start:
             # Only the standing start is carried over. Subsequent station
             # references retain the pair's existing collision-aware route.
-            base_ref[0] = seed_base[0] - np.r_[initial_xy, initial_yaw]
-            original_base_ref[0] = base_ref[0]
+            if trajectory_seed is None:
+                base_ref[0] = seed_base[0] - np.r_[initial_xy, initial_yaw]
+                original_base_ref[0] = base_ref[0]
     base_step_max = float(_sk.get("base_step_max_m", .025))
     joint_step_max = float(_sk.get("joint_step_max_deg", 10.))
     yaw_step_max = float(_sk.get("yaw_step_max_deg", 3.))
@@ -866,7 +1062,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         for close in slow_close:
             opened = next((k for k in slow_open if k > close), n)
             _source_spans.append((max(0, close-lead), close, min(opened-1, close+lead)))
-    if _tr_early.get("freeze_base_reference_in_acquire", True):
+    station_search_errs, station_injected_spans = [], []
+    if not args.follow_base_route and _tr_early.get("freeze_base_reference_in_acquire", True):
         _acq_spans = []
         for _w in (plans[0].source_windows if plans else []):
             _a = int(np.searchsorted(frames, _w["acquired"]))
@@ -880,8 +1077,6 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         if not _acq_spans:
             _acq_spans = _source_spans
         # Rank candidate stations by the pad error on the hardest acquire rows.
-        station_search_errs = []  # round5: 每个抓取尝试段的搜索后最优 max pad 误差 (mm)
-        station_injected_spans = []  # round8: 钉到注入站位的抓取尝试段 (冻结段实际基座==注入站位)
         if _acq_spans and _tr_early.get("search_station_in_acquire", True):
             if seat_kinematics is None:
                 seat_kinematics = _build_scene()
@@ -1042,7 +1237,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         from stage0_spatial import load_source_cameras
         source_sha = (_manifest_data.get("source_video_sha256") if manifest.is_file() else None)
         camera_poses, camera_valid, camera_world = load_source_cameras(
-            args.head_camera_track, frames, source_sha or meta.get("source_video_sha256"))
+            args.head_camera_track, frames, source_sha or meta.get("source_video_sha256"),
+            spatial=targets, geometry=meta)
         camera_observations = (camera_poses, camera_valid, camera_world)
         external_camera_sha = hashlib.sha256(args.head_camera_track.read_bytes()).hexdigest()
     elif "head_reference_pose" in targets:
@@ -1052,7 +1248,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         from stage0_spatial import head_ik_reference
         saved_root, saved_q = robot.get_root_pose(), robot.get_qpos()
         robot.set_root_pose(bp.se2_pose(*base_ref[0]))
-        # Use the robot's standing height. Source camera Z is not a robot setpoint.
+        # Anchor the registered XY displacement and relative yaw at the robot's neutral camera pose.
         neutral_q = saved_q.copy()
         neutral_q[torso] = 0.
         robot.set_qpos(neutral_q)
@@ -1062,11 +1258,38 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         robot.set_qpos(saved_q)
         camera_poses, camera_valid, camera_world = camera_observations
         head_reference = head_ik_reference(camera_poses, camera_valid, frames, fps, head, camera_world)
-        if not args.no_head_ik:
+        if not args.no_head_ik and not protect_before_regrasp:
             solve_options["head_reference"] = head_reference
+    if args.ik_object_gaze == "whole":
+        solve_options["object_gaze_targets"] = reference[:, :3, 3]
+    startup = station_plan.get("startup_station") if station_plan is not None else None
+    if startup is not None:
+        startup_q = np.asarray(startup["q_rad"], float)
+        startup_base = np.asarray(startup["base_world_se2"], float) - np.r_[initial_xy, initial_yaw]
+        delta = startup_base - base_ref[0]
+        pitch = np.abs(lrt.torso_link_pitch(startup_q[6:9]))
+        if (startup["joint_names"] != [joints[j].get_name() for j in arm]
+                or startup_q.shape != (len(arm),) or not np.isfinite(np.r_[startup_q,delta]).all()
+                or np.any(startup_q < limits[:,0]) or np.any(startup_q > limits[:,1])
+                or np.any(pitch > planning_pitch + 1e-8)
+                or np.linalg.norm(delta[:2]) > .05 or abs(delta[2]) > np.deg2rad(yaw_step_max)
+                or fixed_station is not None or execution_seed is not None):
+            raise ValueError("Startup station does not fit this route, 50 mm seam or robot envelope")
+        rows = max(1, int(np.ceil(np.linalg.norm(delta[:2])/(base_step_max/np.sqrt(2.)))))
+        base_ref[:rows] += np.linspace(1., 0., rows + 1)[:-1, None]*delta
+        solve_options.pop("initial_seed", None)
+        solve_options.update(initial_state=np.r_[np.zeros(3), startup_q], pin_initial_state=True)
+    if fixed_station is not None:
+        base_ref[:] = fixed_station
+        solve_options.update(freeze_base_offsets=True, ref_yaw=base_ref[:, 2])
+    if args.follow_base_route:
+        solve_options["freeze_base_offsets"] = True
     solve_inputs = (robot, "right", arm, limits, base_ref[:,0], base_ref[:,1],
                     list(zip(target_p,target_R)), target_p, bp.se2_pose, bp._gripper_pad_fk)
-    base, q_plan, pos_error, ori_error = lrt.solve_wbc_track(*solve_inputs, **solve_options)
+    if trajectory_seed is not None:
+        trajectory_seed[:, :3] = (plan_base - np.r_[initial_xy, initial_yaw]) - base_ref
+    base, q_plan, pos_error, ori_error = lrt.solve_wbc_track(
+        *solve_inputs, **solve_options, trajectory_seed=trajectory_seed)
     optimized_motion_rows = 0
     if plans and args.progressive_motion and plans[0].source_windows:
         more_base, more_q, _, _ = lrt.solve_wbc_track(*solve_inputs, **solve_options,
@@ -1229,6 +1452,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 hold_open_violation += 1
     base_offset = np.r_[initial_xy, initial_yaw]
     robot.set_root_pose(sapien.Pose())
+    if fixed_station is not None:
+        np.testing.assert_allclose(base, np.broadcast_to(fixed_station, base.shape), atol=1e-8, rtol=0)
+        for idx, value in zip(planar, fixed_station + base_offset):
+            joints[idx].set_limits([[float(value), float(value)]])
     q[planar] = base[0] + base_offset
     q[arm], q[fingers] = q_plan[0], grip[0]
     if grip_left is not None and left_valid[0]:
@@ -1241,7 +1468,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     initial_execution_base = q[planar].copy()
     initial_execution_arm = q[arm].copy()
     robot.set_qpos(q)
-    if execution_seed is not None:
+    if execution_seed is not None or startup is not None:
         startup_p, startup_R = bp._gripper_pad_fk(robot, "right", arm, q[arm])
         startup_ik = dict(
             source_frame=int(frames[0]),
@@ -1254,6 +1481,12 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     for joint, value in zip(joints, q):
         joint.set_drive_target(float(value))
 
+    coordination = None
+    if args.coordinate_release_arms:
+        from release_arm_coordination import ReleaseArmCoordination
+        coordination_axes = list(arm) + [j for j in left if j not in arm]
+        coordination = ReleaseArmCoordination(joints, coordination_axes, q[coordination_axes])
+
     steps = np.diff(np.floor(np.arange(n+1)*250/playback_fps).astype(int))
     # Explicit source intention, with unchanged physical support qualification.
     gate_targets = targets
@@ -1263,6 +1496,46 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     gate = PairReleaseAdapter(gate_targets, args.stable_support_frames)
     actual_object = np.empty((n, 4, 4))
     object_dynamic = next(c for c in body.get_components() if hasattr(c, "get_linear_velocity"))
+    record_issued_drives = bool(args.record_issued_drives)
+    issued_drive_joint_names = np.asarray([j.get_name() for j in joints], dtype="U64")
+    issued_drive_modes = np.asarray([str(j.get_drive_mode()) for j in joints], dtype="U32")
+    if record_issued_drives:
+        issued_drive_targets = []
+        issued_drive_velocity_targets = []
+        issued_drive_stiffness = []
+        issued_drive_damping = []
+        issued_drive_force_limit = []
+        issued_drive_source_row = []
+        issued_drive_substep_in_frame = []
+        issued_drive_measured_qpos = []
+        issued_drive_measured_qvel = []
+        issued_drive_measured_object_pose = []
+        issued_drive_measured_object_linear_velocity = []
+        issued_drive_measured_object_angular_velocity = []
+        issued_drive_support_impulse = []
+        issued_drive_finger_impulse = []
+        issued_drive_left_finger_impulse = []
+        issued_drive_support_collision = []
+        issued_drive_self_collision = []
+        issued_drive_bilateral_contact = []
+        initial_robot_qpos = robot.get_qpos().copy()
+        initial_robot_qvel = robot.get_qvel().copy()
+        initial_object_pose = body.get_pose().to_transformation_matrix().copy()
+        initial_object_linear_velocity = np.asarray(object_dynamic.get_linear_velocity()).copy()
+        initial_object_angular_velocity = np.asarray(object_dynamic.get_angular_velocity()).copy()
+    else:
+        issued_drive_targets = issued_drive_velocity_targets = None
+        issued_drive_stiffness = issued_drive_damping = issued_drive_force_limit = None
+        issued_drive_source_row = issued_drive_substep_in_frame = None
+        issued_drive_measured_qpos = issued_drive_measured_qvel = None
+        issued_drive_measured_object_pose = None
+        issued_drive_measured_object_linear_velocity = issued_drive_measured_object_angular_velocity = None
+        issued_drive_support_impulse = issued_drive_finger_impulse = None
+        issued_drive_left_finger_impulse = None
+        issued_drive_support_collision = issued_drive_self_collision = None
+        issued_drive_bilateral_contact = None
+        initial_robot_qpos = initial_robot_qvel = initial_object_pose = None
+        initial_object_linear_velocity = initial_object_angular_velocity = None
     object_linear_velocity = np.empty((n, 3))
     object_angular_velocity = np.empty((n, 3))
     post_release_contacts = []
@@ -1287,6 +1560,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     withdrawal = np.zeros(n, dtype=bool)
     regrasp_contact = np.zeros(n, dtype=bool)
     executed_grip = np.empty((n, 2))
+    executed_grip_left = np.full((n, 2), np.nan) if grip_left is not None and secondary is not None else None
     q_actual = np.empty((n, len(joints)))
     commanded_width = float(open_width if execution_seed is not None else np.max(grip[0]))
     trial_start_pad = None
@@ -1302,7 +1576,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     grasp_width_command = closed_width if execution_seed is not None else None
     finger_links = {f"right_gripper_finger_link{i}" for i in (1, 2)}
     right_finger_index = {f"right_gripper_finger_link{i}": i-1 for i in (1, 2)}
-    left_finger_links = {f"left_gripper_finger_link{i}" for i in (1, 2)}
+    left_finger_index = {f"left_gripper_finger_link{i}": i-1 for i in (1, 2)}
+    left_finger_links = set(left_finger_index)
     left_gates = {}
     left_holding = False
     left_contact_steps = 0
@@ -1314,6 +1589,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     withdrawal_seen = False
     seat_anchor = None
     seat_approach_grasp = None
+    seat_correction_grasp = None
+    seat_correction_xy = None
+    seat_previous_corrected = None
     retreat_origin = None
     measured_seat_pad = None
     measured_seat_rows = np.zeros(n, bool)
@@ -1326,15 +1604,28 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     release_stable_steps = np.zeros(n, int)
     release_finger_force_n = np.full(n, 28.)
     release_jaw_targets = np.empty((n, 2))
+    release_jaw_request = np.full(n, np.nan)
+    release_execute_authorized = np.zeros(n, bool)
     rest_span_m = float(shared.get("verification", {}).get("rest_position_span_mm", 5.))/1000.
-    transfer_duration = .25
+    # Keep the existing stability projection while slowing only release actuation.
+    stability_horizon_s = .25
+    transfer_duration = 1.0
     transfer_count = round(250*transfer_duration)
+    release_stroke = (open_width - closed_width if execution_seed is not None
+                      else float(np.ptp(grip.max(axis=1))))
+    release_jaw_step = release_stroke / transfer_count
+    seat_alignment_cos = float(np.cos(np.deg2rad(8.)))
+    object_radius = 0.
     if args.settled_release:
-        jaw_max = max(float(joints[j].get_limits()[0][1]) for j in fingers)
         from release_clearance import shape_vertices
         release_vertices = np.concatenate([shape_vertices(sh)
                                            for sh in object_dynamic.get_collision_shapes()])
-        object_radius = np.linalg.norm(release_vertices, axis=1).max()
+        object_radius = float(np.linalg.norm(release_vertices, axis=1).max())
+        object_height_m = float(np.ptp(release_vertices[:, 2]))
+        if object_height_m <= 0.:
+            raise ValueError("settled release requires nonzero object collision height")
+        # Limit rim displacement from tilt to the configured 5 mm rest-span tolerance.
+        seat_alignment_cos = float(np.cos(np.arctan2(rest_span_m, object_height_m)))
     release_open_latched = False
     release_open_width = 0.
     release_open_frame = -1
@@ -1345,6 +1636,23 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     released_grasp_width = None
     withdrawal_rebase = None
     withdrawal_rejoin_start = -1
+    rest_check_start = -1
+    rest_before_rejoin_verified = False
+    deferred_close = deferred_carry_source = -1
+    deferred_approach = deferred_closing = False
+    deferred_open_width = 0.
+    regrasp_evidence = []
+    effective_support_overrides = {}
+    terminal_seat_grasp = terminal_seat_xy = None
+    terminal_seat_z = None
+    terminal_load_rows = []
+    guarded_rest_rows = np.zeros(n, dtype=bool)
+    guarded_rejoin_rows = np.zeros(n, dtype=bool)
+    release_source_tail = getattr(args, "replay_release_source_tail", False)
+    release_source_start = release_source_cursor = -1
+    release_source_rows = np.full(n, -1, dtype=int)
+    release_source_reached = np.zeros(n, dtype=bool)
+    release_source_support_lift_m = np.zeros(n)
     open_reference = None
     pad_link = robot.find_link_by_name("right_gripper_link")
     issued_base = np.empty_like(base)
@@ -1368,7 +1676,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     scene_supported_reference = reference.copy()
     scene_supported_angle_deg = np.zeros(n, dtype=float)
     scene_supported_pose_rows = np.zeros(n, dtype=bool)
-    if requested_open and args.scene_geometry_correction:
+    if requested_open and use_scene_geometry:
         import trimesh
         object_mesh = trimesh.load(str(asset(package, objects[object_id].get("collision_mesh", objects[object_id]["mesh"]))),
                                    force="mesh")
@@ -1500,7 +1808,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 return float(np.linalg.norm(p0-target[0])), float(Rotation.from_matrix(r0.T@target[1]).magnitude())
             pos, angle = posture_error(nominal)
             chosen, best = nominal, (pos, angle)
-            if pos > .02 or angle > np.deg2rad(15.):
+            if fixed_station is None and (pos > .02 or angle > np.deg2rad(15.)):
                 for dx in np.linspace(-.30, .30, 7):
                     for dy in np.linspace(-.30, .30, 7):
                         if (dx == 0 and dy == 0) or np.hypot(dx,dy) > tolerance:
@@ -1537,7 +1845,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     _obj_clearance_mm = np.full(n, np.inf)
     carry_local_clearance_mm = np.full(n, np.nan)
     carry_reference_clearance_mm = np.full(n, np.nan)
-    source_local_support = args.scene_geometry_correction and args.carry_path == "source" and not trial
+    source_local_support = use_scene_geometry and args.carry_path == "source" and not trial
+    preserve_carry = getattr(args, "preserve_source_carry_geometry", False) and source_local_support
     local_clearance = (carry_support_clearance(collision_vertices, supports,
                                                float(meta.get("support_height_m", .045)))
                        if (args.carry_path == "reference" or source_local_support) and _lift_hold_mm else None)
@@ -1558,6 +1867,11 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     live_carry_anchor = np.full((n, 4, 4), np.nan)
     live_carry_anchor_rows = np.zeros(n, bool)
     carry_plan_replanned_rows = np.zeros(n, bool)
+    release_station_trials = []
+    station_plan_transitions = []
+    other_arrival_grasps = []
+    station_plan_active = False
+    release_station_xy_injections = []
     carry_anchor = None
     carry_anchor_released = False
     carry_release_row = -1
@@ -1649,12 +1963,16 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             slow_factor_rows[_s:_e + 1] = np.minimum(slow_factor_rows[_s:_e + 1], _slow_factor)
             _slow_windows.append([int(frames[_s]), int(frames[_e]), _lab])
     pink_worker = None
+    passive_wrist_refit_rows = []
+    passive_release_reserves = []
     pink_calls = np.zeros(n, bool)
     original_count = n
     terminal_rows = 0
     tail_budget_s = float(shared.get("verification", {}).get("terminal_seat_budget_s", 0.))
     if not np.isfinite(tail_budget_s) or tail_budget_s < 0:
         raise ValueError("terminal_seat_budget_s must be finite and nonnegative")
+    finger_pair_contacts = {tuple(sorted((f"{side}_gripper_finger_link1", f"{side}_gripper_finger_link2")))
+                            for side in ("right", "left")}
     for i in row_indices():
         if i == n:
             terminal_support = support_ids[-1]
@@ -1667,14 +1985,27 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             observe_release = (shared.get("verification", {}).get("observe_released_tail", False)
                                and withdrawal_seen and not right_holding and not left_holding
                                and np.any(withdrawal) and release_open_latched_rows[-1])
-            continue_seating = (execution_seed is None and terminal_request >= 0
-                                and n - 1 - terminal_request < source_hold
+            continue_seating = (terminal_request >= 0
+                                and (execution_seed is None or terminal_support == declared_handoff.get("target_support"))
+                                and (execution_seed is not None or n - 1 - terminal_request < source_hold)
                                 and right_holding and lifted_this_grasp and bilateral_substeps[-1])
-            if not (observe_release or continue_seating):
+            guarded_release = args.rest_before_source_rejoin and release_open_latched
+            if not (observe_release or continue_seating or guarded_release):
                 break
             # Keep the live scene, velocities and contact manifold. No extra source observations.
-            seconds = min(1., tail_budget_s) if observe_release else tail_budget_s
+            seconds = min(1., tail_budget_s) if observe_release and not guarded_release else tail_budget_s
+            if terminal_transfer:
+                # Permit the same contact, unloading, opening and observation
+                # phases used by the independent 250 Hz arrival test.
+                retreat_speed = rest_span_m/stability_horizon_s
+                seconds = max(seconds, 4.*transfer_duration + (object_radius + 2.*rg.PAD_FWD)/retreat_speed)
             terminal_rows = max(1, int(np.ceil(seconds * playback_fps)))
+            if release_source_tail and guarded_release and terminal_request >= 0:
+                release_source_start = int(terminal_request)
+                # Budget a command and its measured follow-through at
+                # each waypoint, plus the usual stable-support observation
+                # window for clearance detours or final settling.
+                terminal_rows += 2 * (original_count - release_source_start) + source_hold
 
             def extend(*arrays, hold=False):
                 return tuple(None if a is None else np.concatenate((
@@ -1688,9 +2019,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 pad_left, source_pad_left, grip_left, left_valid, hold=True,
             )
             (base, q_plan, pos_error, ori_error, priority, station_phase,
-             head_reference,) = extend(
+             head_reference, issued_pad,) = extend(
                 base, q_plan, pos_error, ori_error, priority, station_phase,
-                head_reference, hold=True,
+                head_reference, issued_pad, hold=True,
             )
             (scene_supported_reference, scene_supported_angle_deg,
              scene_supported_pose_rows, approach_clearance_m,) = extend(
@@ -1721,13 +2052,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 support_collision_substeps, self_collision_substeps, measured_opening,
                 measured_opening_left, authorized, authorized_left,
             )
-            (withdrawal, regrasp_contact, executed_grip, grasp_normal_force_n,) = extend(
-                withdrawal, regrasp_contact, executed_grip, grasp_normal_force_n,
+            (withdrawal, regrasp_contact, executed_grip, executed_grip_left, grasp_normal_force_n,) = extend(
+                withdrawal, regrasp_contact, executed_grip, executed_grip_left, grasp_normal_force_n,
             )
             (measured_seat_rows, release_slow_rows, release_stable_steps,
-             release_finger_force_n, release_jaw_targets,) = extend(
+             release_finger_force_n, release_jaw_targets, release_jaw_request, release_execute_authorized,) = extend(
                 measured_seat_rows, release_slow_rows, release_stable_steps,
-                release_finger_force_n, release_jaw_targets,
+                release_finger_force_n, release_jaw_targets, release_jaw_request, release_execute_authorized,
             )
             (seat_wait, seat_descent_mm, base_settled, base_delayed,
              rehomed_station_rows, grasp_clearance_m, initial_lift_rows,
@@ -1772,6 +2103,11 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 transport_lock, premature_transport, transport_authorized,
                 transport_confirmed, fixed_stance_resolved, pink_calls,
             )
+            (guarded_rest_rows, guarded_rejoin_rows, release_source_reached,
+             release_source_support_lift_m) = extend(
+                guarded_rest_rows, guarded_rejoin_rows, release_source_reached,
+                release_source_support_lift_m)
+            release_source_rows = np.r_[release_source_rows, np.full(terminal_rows, -1, dtype=int)]
             for name, impulses in support_impulse.items():
                 support_impulse[name], = extend(impulses)
             support_collision_links.extend(set() for _ in range(terminal_rows))
@@ -1795,9 +2131,18 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             seat_press_armed = True
         terminal = i >= original_count
         substeps = steps[i]
+        if deferred_approach and lifted_this_grasp:
+            deferred_close = -1
+            deferred_approach = deferred_closing = False
         support = support_ids[i]
+        terminal_transfer_row = terminal_transfer and terminal
+        if deferred_close >= 0:
+            support = release_open_support
+            if support != support_ids[i]:
+                effective_support_overrides[i] = support
         finger_contacts = set()
         frame_load = {name: 0. for name in supports}
+        signed_release_support = 0.
         frame_support_height = {name: -np.inf for name in supports}
         previous_base = issued_base[i-1] if i else base[i]
         previous_arm = issued_arm[i-1] if i else q_plan[i]
@@ -1884,9 +2229,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             # A source-time opening can arrive while the physical lift is still
             # unconfirmed. Keep the initial trial at its station.
             close_row = close_span_active
+        if deferred_close >= 0:
+            close_row = (deferred_close if deferred_approach or (
+                i >= deferred_close and withdrawal_seen and rest_before_rejoin_verified) else -1)
         staged_acquire = bool(args.acquire_clearance and close_row >= 0 and not lifted_this_grasp)
         same_support_regrasp = bool(
-            staged_acquire and withdrawal_seen and released_grasp_anchor is not None
+            staged_acquire and (withdrawal_seen or deferred_approach)
+            and released_grasp_anchor is not None
             and any(w.get("same_support") and w["first"] > release_open_frame
                     and w["first"] <= frames[close_row] <= w["last"]
                     for w in declared_regrasp_windows)
@@ -1928,6 +2277,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             goal = pending_lift_station
         elif acquiring:
             goal = acquisition_goal
+        if fixed_station is not None:
+            goal = fixed_station
+        if deferred_close >= 0:
+            goal = previous_base
         base_settled[i] = station_ready(history, previous_base, goal, base_step_xy, base_step_yaw)
         placing = bool(placement_candidate and base_settled[i])
         placement_active_rows[i] = placing
@@ -1991,6 +2344,38 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             goal_base = start_base.copy()
             base_world_xy = start_base[:2] + base_offset[:2]
             goal_base[:2] = goal_object[:2, 3] + (base_world_xy-start_object[:2, 3]) - base_offset[:2]
+            if args.release_station_view:
+                from r1_head_view import outside_view
+                probe_scene, station_robot = _build_scene()
+                indices = {j.get_name(): k for k, j in enumerate(station_robot.get_active_joints())}
+                chain = [indices[joints[k].get_name()] for k in arm[:10]]
+                clearance = body_support_clearance(station_robot, supports, float(meta.get("support_height_m", .045)))
+                target = goal_object @ carry_anchor
+                half_yaw = np.deg2rad(float(_sk.get("base_reference_yaw_tolerance_deg", 30.))) / 2
+                candidates = []
+                for delta in (0., -half_yaw, half_yaw):
+                    station_robot.set_root_pose(bp.se2_pose(*goal_base[:2], goal_base[2] + delta))
+                    solved = bp.limit_aware_resolve(station_robot, "right", chain, previous_arm[:10],
+                        limits[:10, 0], limits[:10, 1], w_pos=42., w_ori=2.,
+                        target=(target[:3, 3], target[:3, :3]), **posture_cost)
+                    pos, rot = bp._gripper_pad_fk(station_robot, "right", chain, solved)
+                    head = station_robot.find_link_by_name("zed_link").get_entity_pose().to_transformation_matrix()
+                    ray = head[:3, :3].T @ (goal_object[:3, 3] - head[:3, 3])
+                    reach = 42. * np.linalg.norm(pos-target[:3, 3]) + 2. * np.linalg.norm(rot-target[:3, :3])
+                    view = np.linalg.norm(outside_view(ray / max(1e-9, np.linalg.norm(ray))))
+                    candidates.append(dict(yaw_delta_rad=float(delta), reach_cost=float(reach),
+                                           view_cost=float(view), clearance_m=float(clearance().min()),
+                                           T_world_head_optical=head.tolist()))
+                baseline = chosen = candidates[0]
+                for candidate in candidates[1:]:
+                    if (candidate["clearance_m"] >= 0 and candidate["reach_cost"] <= baseline["reach_cost"]
+                            and candidate["view_cost"] < chosen["view_cost"]):
+                        chosen = candidate
+                goal_base[2] += chosen["yaw_delta_rad"]
+                release_station_trials.append(dict(source_frame=int(frames[i]), candidates=candidates,
+                                                   goal_source_frame=int(frames[carry_release_row]),
+                                                   goal_center_world_m=goal_object[:3, 3].tolist(),
+                                                   selected_delta_rad=chosen["yaw_delta_rad"]))
             if args.carry_path == "reference":
                 source_objects = reference[i:carry_release_row+1].copy()
                 if local_clearance is None:
@@ -2026,19 +2411,28 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 print(f"Frozen object path reaches first { _lift_hold_mm:.0f} mm hold violation "
                       f"at F{carry_block_source_frame}; safely hold previous source target")
             else:
+                # Delaying contact in simulation must not skip the source
+                # waypoints around the obstacle at the start of the transfer.
+                carry_source_start = deferred_carry_source if deferred_carry_source >= 0 else i-1
+                deferred_carry_source = -1
                 object_targets, pad_targets, base_targets = anchored_carry_reference(
                     start_object, hover_object, carry_anchor, start_base, goal_base,
                     collision_vertices, float(origin_height), _lift_clearance_mm,
                     travel_rows, lower_rows,
-                    source_objects=reference[i-1:carry_release_row+1] if args.carry_path == "source" else None,
-                    local_clearance=local_source)
+                    source_objects=reference[carry_source_start:carry_release_row+1] if args.carry_path == "source" else None,
+                    local_clearance=local_source,
+                    source_base=(original_base_ref[carry_source_start:carry_release_row+1]
+                                 if args.follow_base_route and args.carry_path == "source" else None),
+                    preserve_source_geometry=preserve_carry,
+                    local_height_step_m=(base_step_xy if preserve_carry
+                                         and getattr(args, "local_source_carry_height", False) else None))
                 if len(object_targets) != available:
                     raise ValueError("anchored carry reference does not align with the authored release row")
                 carry_path_seam_mm[i] = np.linalg.norm(object_targets[0, :3, 3]-start_object[:3, 3])*1000.
                 carry_path_seam_deg[i] = np.degrees((Rotation.from_matrix(
                     start_object[:3, :3]).inv()*Rotation.from_matrix(object_targets[0, :3, :3])).magnitude())
                 if args.carry_path == "source":
-                    source_rows = frames[i-1:carry_release_row+1]
+                    source_rows = frames[carry_source_start:carry_release_row+1]
                     carry_reference_source_frames[i:i+travel_rows] = np.interp(
                         source_carry_phase(travel_rows), np.linspace(0., 1., len(source_rows)), source_rows)
                     carry_reference_source_frames[i+travel_rows:i+available] = frames[carry_release_row]
@@ -2048,13 +2442,57 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 carry_pad = np.repeat(pad_targets[-1][None, :, :], n-i, axis=0)
                 carry_pad[:available] = pad_targets
                 carry_hover_row = i + travel_rows
-                carry_base = np.repeat(goal_base[None, :], n-i, axis=0)
+                # Preserve the routed destination throughout the release tail.
+                final_base = base_targets[-1] if args.follow_base_route else goal_base
+                carry_base = np.repeat(final_base[None, :], n-i, axis=0)
                 carry_base[:available] = base_targets
+            station_plan_active = bool(station_plan is not None and not station_plan.get("posture_only")
+                                       and support_ids[carry_release_row] == station_plan["support_id"])
+            if station_plan_active:
+                carry_base, offset, station_ramp = retarget_station(
+                    carry_base, travel_rows, station_goal_world - base_offset,
+                    by_distance=getattr(args, "distance_ramped_station", False))
+                if (np.linalg.norm(offset[:2]) > solve_options["base_range"] + 1e-9
+                        or abs(offset[2]) > solve_options["yaw_max"] + 1e-9):
+                    raise ValueError("Screened station lies outside the authorized route adjustment")
+                station_plan_transitions.append(dict(start_control_row=i,
+                    arrival_target_control_row=i + travel_rows - 1, support_id=str(support_ids[carry_release_row]),
+                    requested_world_se2=station_goal_world.tolist(), source_route_offset_m_rad=offset.tolist()))
+            if args.release_station_xy_offset_m is not None:
+                offset = np.asarray(args.release_station_xy_offset_m, float)
+                if travel_rows < 1:
+                    raise ValueError("release station XY shift needs at least one carry row")
+                progress = np.arange(1, travel_rows+1, dtype=float) / travel_rows
+                carry_base[:travel_rows, :2] += progress[:, None] * offset
+                carry_base[travel_rows:] = carry_base[travel_rows-1]
+                release_station_xy_injections.append(dict(
+                    source_frame=int(frames[i]),
+                    station_source_frame=int(frames[i+travel_rows-1]),
+                    release_source_frame=int(frames[carry_release_row]),
+                    offset_world_xy_m=offset.tolist(),
+                    ramp_rows=int(travel_rows)))
+                print(f"Release station XY offset {offset.tolist()} m ramped across {travel_rows} carry rows "
+                      f"to F{frames[i+travel_rows-1]}")
+            if fixed_station is not None:
+                carry_base[:] = fixed_station
             carry_scene, carry_robot = _build_scene()
             carry_joint_map = {joint.get_name(): j for j, joint in enumerate(carry_robot.get_active_joints())}
             carry_arm = [carry_joint_map[joints[j].get_name()] for j in arm]
             carry_options = dict(solve_options)
+            if station_plan_active:
+                carry_options["torso_reference"] = previous_arm[6:10] + station_ramp[:, None] * (carry_station_torso - previous_arm[6:10])
+            if args.ik_object_gaze == "whole":
+                carry_options["object_gaze_targets"] = reference[i:, :3, 3]
+            elif args.ik_object_gaze in ("carry", "carry-frustum"):
+                # Use the carried object's planned pose, recovered from the measured grasp.
+                # Keep the approach, lowering and release solves on the baseline objective.
+                count = carry_safe_rows if args.carry_path == "reference" else travel_rows
+                gaze = np.full((n-i, 3), np.nan)
+                gaze[:count] = (carry_pad[:count] @ np.linalg.inv(carry_anchor))[:, :3, 3]
+                carry_options["object_gaze_targets"] = gaze
+                carry_options["gaze_frustum"] = args.ik_object_gaze == "carry-frustum"
             carry_options.pop("initial_seed", None)
+            carry_options.pop("pin_initial_state", None)
             carry_options["ref_yaw"] = carry_base[:, 2]
             carry_options["initial_state"] = np.r_[
                 previous_base[:2]-carry_base[0, :2],
@@ -2063,6 +2501,15 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             for key in ("hand_task_scales", "secondary_tgt", "base_hold_profile", "base_range_profile", "head_reference"):
                 if carry_options.get(key) is not None:
                     carry_options[key] = carry_options[key][i:]
+            if camera_observations is not None and not args.no_head_ik and (
+                    not protect_before_regrasp or regrasp_contact[:i].any()):
+                # Keep camera supervision on the same authored action clock
+                # as the object/base route during delayed recovery.
+                camera_clock = frames[i:].astype(float)
+                if args.carry_path == "source":
+                    camera_clock[:available] = carry_reference_source_frames[i:i+available]
+                carry_options["head_reference"] = np.column_stack([
+                    np.interp(camera_clock, frames, axis) for axis in head_reference.T])
             carry_inputs = (carry_robot, "right", carry_arm, limits,
                             carry_base[:, 0], carry_base[:, 1],
                             list(zip(carry_pad[:, :3, 3], carry_pad[:, :3, :3])),
@@ -2094,7 +2541,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             if (np.any(base_steps > base_step_max+1e-6)
                     or np.any(yaw_steps > np.deg2rad(yaw_step_max)+1e-6)
                     or np.any(joint_steps > np.deg2rad(joint_step_max)+1e-6)):
-                raise ValueError("anchored carry WBC exceeded an adjacent-row command limit")
+                raise ValueError("anchored carry WBC exceeded an adjacent-row command limit: "
+                                 f"XY {base_steps.max():.4f} m, yaw {np.rad2deg(yaw_steps.max()):.3f} deg, "
+                                 f"joints {np.rad2deg(joint_steps.max()):.3f} deg")
             pad[i:] = carry_pad
             target_p, target_R = pad[:, :3, 3], pad[:, :3, :3]
             base[i:] = carry_solved_base
@@ -2105,6 +2554,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 carry_destination_base = carry_solved_base[max(0, carry_safe_rows-1)].copy()
                 if carry_block_row >= 0:
                     base[carry_block_row:] = carry_destination_base
+            if release_station_xy_injections:
+                release_station_xy_injections[-1]["planned_station_base_se2"] = carry_destination_base.tolist()
+            if station_plan_active:
+                station_plan_transitions[-1]["planned_world_se2"] = (carry_destination_base + base_offset).tolist()
             q_plan[i:] = carry_solved_arm
             pos_error[i:] = carry_pos_error
             ori_error[i:] = carry_ori_error
@@ -2133,8 +2586,29 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 total_distance = align_distance + abs(descent)
                 lower_travel_rows = int(np.clip(
                     np.ceil(lower_count * align_distance / max(total_distance, 1e-12)), 1, lower_count-1))
+            lower_grasp = carry_anchor
+            if args.continuous_seat_ik and (station_plan_active or rebase_all_arrivals):
+                # At a settled station, build the lowering targets with the
+                # grip observed at arrival. Keep the original carry anchor
+                # intact in the trace so slip remains visible.
+                lower_grasp = np.linalg.solve(actual_object[i-1], actual_pad[i-1])
+                arrival_grasp = {
+                    "measurement_source_frame": int(frames[i-1]),
+                    "object_to_pad": lower_grasp.tolist(),
+                    "translation_from_carry_mm": float(1000. * np.linalg.norm(
+                        lower_grasp[:3, 3] - carry_anchor[:3, 3])),
+                    "rotation_from_carry_deg": float(np.degrees(Rotation.from_matrix(
+                        carry_anchor[:3, :3].T @ lower_grasp[:3, :3]).magnitude())),
+                }
+                if station_plan_active:
+                    station_plan_transitions[-1]["lower_grasp_at_arrival"] = arrival_grasp
+                else:
+                    if terminal_transfer:
+                        terminal_seat_grasp = lower_grasp.copy()
+                    other_arrival_grasps.append(dict(arrival_grasp, lowering_control_row=i,
+                                                     support_id=str(support_ids[carry_release_row])))
             lower_object_targets, lower_pad_targets, lower_base_targets = anchored_carry_reference(
-                actual_object[i-1].copy(), carry_goal_object, carry_anchor, previous_base,
+                actual_object[i-1].copy(), carry_goal_object, lower_grasp, previous_base,
                 carry_destination_base, collision_vertices, lower_origin_top,
                 _lift_hold_mm,
                 lower_travel_rows, lower_count-lower_travel_rows)
@@ -2146,7 +2620,19 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             lower_joint_map = {joint.get_name(): j for j, joint in enumerate(lower_robot.get_active_joints())}
             lower_arm = [lower_joint_map[joints[j].get_name()] for j in arm]
             lower_options = dict(solve_options)
+            if station_plan_active:
+                lower_options["torso_reference"] = np.repeat(carry_station_torso[None], n-i, axis=0)
+                station_plan_transitions[-1]["lowering_control_row"] = i
+                station_plan_transitions[-1]["actual_world_se2_at_lowering"] = (measured_base[i] + base_offset).tolist()
+            if args.ik_object_gaze == "whole":
+                lower_options["object_gaze_targets"] = reference[i:, :3, 3]
+            elif args.ik_object_gaze == "release-frustum" and (
+                    not protect_before_regrasp or regrasp_contact[:i].any()):
+                gaze = np.repeat(lower_object_targets[-1:, :3, 3], n-i, axis=0)
+                gaze[:lower_count] = lower_object_targets[:, :3, 3]
+                lower_options.update(object_gaze_targets=gaze, gaze_frustum=True)
             lower_options.pop("initial_seed", None)
+            lower_options.pop("pin_initial_state", None)
             lower_options["ref_yaw"] = lower_base[:, 2]
             lower_options["initial_state"] = np.r_[
                 previous_base[:2]-lower_base[0, :2],
@@ -2155,12 +2641,24 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             for key in ("hand_task_scales", "secondary_tgt", "base_hold_profile", "base_range_profile", "head_reference"):
                 if lower_options.get(key) is not None:
                     lower_options[key] = lower_options[key][i:]
+            if camera_observations is not None and not args.no_head_ik and (
+                    not protect_before_regrasp or regrasp_contact[:i].any()):
+                camera_clock = frames[i:].astype(float)
+                camera_clock[:lower_count] = frames[carry_release_row]
+                lower_options["head_reference"] = np.column_stack([
+                    np.interp(camera_clock, frames, axis) for axis in head_reference.T])
             lower_inputs = (lower_robot, "right", lower_arm, limits,
                             lower_base[:, 0], lower_base[:, 1],
                             list(zip(lower_pad[:, :3, 3], lower_pad[:, :3, :3])),
                             lower_pad[:, :3, 3], bp.se2_pose, bp._gripper_pad_fk)
             lower_solved_base, lower_solved_arm, lower_pos_error, lower_ori_error = lrt.solve_wbc_track(
                 *lower_inputs, **lower_options)
+            if args.record_lower_ik and not trial:
+                np.savez_compressed(out / f"lower_ik_{i:05d}.npz", lower_start_row=i,
+                                    source_frames=frames[i:], source_time_frames=frames[i:].astype(float),
+                                    base_world_se2=lower_solved_base + base_offset, q_plan=lower_solved_arm,
+                                    joint_names=np.array([joints[k].get_name() for k in arm]),
+                                    loaded_pair_sha256=loaded_pair_sha256)
             lower_base_history = np.vstack((previous_base[None, :], lower_solved_base))
             lower_arm_history = np.vstack((previous_arm[None, :], lower_solved_arm))
             lower_base_steps = np.linalg.norm(np.diff(lower_base_history[:, :2], axis=0), axis=1)
@@ -2204,9 +2702,21 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         current_auth = seat_loaded
         align_loaded_seat = False
         if args.settled_release and same_seat_authorized and not withdrawal_seen:
+            seat_axis = scene_supported_reference[placement_request[i], :3, 2]
+            aligned = actual_object[i-1, :3, 2] @ seat_axis >= seat_alignment_cos
+            correction_active = seat_correction_grasp is not None and not release_started
+            if correction_active:
+                speed = (np.linalg.norm(object_linear_velocity[i-1])
+                         + object_radius * np.linalg.norm(object_angular_velocity[i-1]))
+                settled = aligned and speed * stability_horizon_s <= rest_span_m
+                if not settled:
+                    # A fleeting upright impact must not freeze the correcting target.
+                    seat_anchor = None
+                    seated_stable_steps = 0
+            else:
+                settled = aligned
             if seat_anchor is None:
-                seat_axis = scene_supported_reference[placement_request[i], :3, 2]
-                align_loaded_seat = actual_object[i-1, :3, 2] @ seat_axis < np.cos(np.deg2rad(8.))
+                align_loaded_seat = not settled
                 if seat_loaded and not align_loaded_seat:
                     # Anchor only when the validated pose also bears load.
                     seat_anchor = actual_pad[i-1].copy()
@@ -2214,10 +2724,30 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 align_loaded_seat |= not seat_loaded
             current_auth = seat_loaded and (release_started or seated_stable_steps >= _hold_min)
         unloading = seat_anchor is not None and placing and not withdrawal_seen
+        loading_dwell = args.stable_support_frames
+        # Transfer load before asking a rigid grip to settle upright. The jaw
+        # still stays closed until the original release gate authorizes opening.
+        support_unload_enabled = (station_plan_active and args.continuous_seat_ik
+                                  and station_plan.get("transfer_before_upright") is True)
+        support_unload_enabled = support_unload_enabled or terminal_transfer_row
+        load_history = slice(i-loading_dwell, i)
+        supported_unload = bool(
+            support_unload_enabled and placing and right_holding and not withdrawal_seen
+            and i >= loading_dwell
+            and np.all(support_ids[load_history] == support)
+            and np.all(base_settled[load_history])
+            and not np.any(support_collision_substeps[load_history])
+            and np.all(held_support_impulse[load_history] >= support_fraction*mass*9.81*steps[load_history]/250))
+        if same_seat_authorized:
+            release_jaw_request[i] = float(max(np.max(grip[i]), np.max(grip[placement_request[i]])))
+        if terminal_transfer_row:
+            current_auth = bool(current_auth and (release_started or transfer_steps >= transfer_count))
+        release_execute_authorized[i] = current_auth
         requested = float(np.max(grip[i]) if current_auth or not plans else plans[0].aperture[i])
         if current_auth:
             # The load can arrive after the authored opening row has passed.
             requested = max(requested, float(np.max(grip[placement_request[i]])))
+        secured_preload = False
         if execution_seed is not None:
             if (staged_acquire and i > close_idx and base_settled[i]
                     and bilateral_substeps[i-1] > 0 and not current_auth):
@@ -2226,6 +2756,18 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 deficit = max(0., grasp_force_threshold_n - grasp_normal_force_n[i-1].min())
                 floor = max(_min_width, closed_width - .5 * (open_width - closed_width))
                 grasp_width_command = max(floor, grasp_width_command - deficit / finger_stiffness)
+            if (args.carry_slip_feedback and i >= 2 and carry_permitted_rows[i]
+                    and carry_permitted_rows[i-1] and carry_anchor is not None
+                    and not carry_anchor_released and not current_auth and not unloading
+                    and not placing and not carry_lower_active
+                    and bilateral_substeps[i-1] == steps[i-1] and held_support_impulse[i-1] == 0.):
+                floor = max(_min_width, closed_width - .5 * (open_width - closed_width))
+                next_width = slip_preload_width(
+                    commanded_width, floor, rest_span_m, carry_anchor,
+                    actual_pad[i-2:i], actual_object[i-2:i])
+                secured_preload = next_width < commanded_width and right_holding
+                if secured_preload:
+                    grasp_width_command = next_width
             requested = open_width if i < close_idx or current_auth else grasp_width_command
             if (candidate is not None and staged_acquire and not current_auth
                     and requested < commanded_width):
@@ -2246,7 +2788,19 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             and base_settled[i] and not carry_blocked)
         new_grasp_window |= bool(same_support_regrasp and release_open_latched
                                  and i >= close_row and base_settled[i] and not carry_blocked)
+        if args.rest_before_source_rejoin and release_open_latched and not rest_before_rejoin_verified:
+            new_grasp_window = False
         if new_grasp_window:
+            if deferred_close >= 0:
+                deferred_approach = True
+                deferred_carry_source = deferred_close
+                deferred_open_width = commanded_width
+                withdrawal_rebase = None
+                regrasp_evidence.append(dict(source_frame=int(frames[deferred_close]),
+                                             approach_frame=int(frames[i]), support=support,
+                                             rest_seconds=float(steps[rest_check_start:i].sum()/250.)))
+            rest_check_start = -1
+            rest_before_rejoin_verified = False
             carry_anchor = None
             carry_anchor_released = False
             carry_release_row = carry_hover_row = carry_lower_start_row = -1
@@ -2255,6 +2809,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             carry_goal_object = None
             seat_anchor = None
             seat_approach_grasp = None
+            seat_correction_grasp = None
+            seat_correction_xy = None
+            seat_previous_corrected = None
             retreat_origin = None
             measured_seat_pad = None
             transfer_steps = 0
@@ -2274,12 +2831,19 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 requested = min(float(joints[j].get_limits()[0][1]) for j in fingers)
         elif same_support_regrasp and post_release_grasp_pending and base_settled[i]:
             requested = min(requested, released_grasp_width)
+        if deferred_approach:
+            anchor = actual_object[i-1] @ released_grasp_anchor
+            measured = actual_pad[i-1]
+            deferred_closing |= (np.linalg.norm(anchor[:3, 3] - measured[:3, 3]) <= base_step_xy
+                                 and Rotation.from_matrix(anchor[:3, :3].T @ measured[:3, :3]).magnitude()
+                                 <= base_step_yaw)
+            requested = released_grasp_width if deferred_closing else deferred_open_width
         if staged_acquire and i >= close_row and base_settled[i]:
-            source_close_drive[i] = True
+            source_close_drive[i] = not deferred_approach or deferred_closing
         requested = max(requested, _min_width)
         opening = requested > commanded_width
         desired_width = right_aperture(requested, commanded_width, base_settled[i],
-                                       right_holding, current_auth)
+                                       right_holding, current_auth, secured_preload)
         if current_auth and desired_width > commanded_width:
             if not release_open_latched:
                 released_grasp_anchor = np.linalg.solve(actual_object[i-1], actual_pad[i-1])
@@ -2287,6 +2851,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 release_open_frame = int(frames[i])
                 release_open_support = str(support)
                 release_open_object = str(object_id)
+                if defer_regrasp:
+                    deferred_close = next((
+                        close for _, close, _ in _source_spans
+                        if close > i and support_ids[close] == support and object_ids[close] == object_id
+                        and any(w.get("same_support") and w["first"] > release_open_frame
+                                and w["first"] <= frames[close] <= w["last"]
+                                for w in declared_regrasp_windows)), -1)
             release_open_latched = True
             release_open_width = max(release_open_width, desired_width)
         release_open_latched_rows[i] = release_open_latched
@@ -2305,17 +2876,21 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 stable = i >= 3 and np.all(support_ids[samples] == support) and np.all(
                     held_support_impulse[samples] >= support_fraction*mass*9.81*steps[samples]/250)
                 supported_seat = (stable and k >= 0 and support == support_ids[k]
-                                  and nearby and angular >= np.cos(np.deg2rad(8.)))
+                                  and nearby and angular >= seat_alignment_cos)
                 would_leave = opening and (np.linalg.norm(pad[i,:3,3]-pad[i-1,:3,3]) > .004
                                           or np.linalg.norm(pad[i,:3,:3]-pad[i-1,:3,:3]) > .04)
                 if supported_seat or would_leave:
                     seat_hold_support = support
+        if deferred_close >= 0 and release_open_latched and i and measured_opening[i-1]:
+            seat_hold_support = None
         seat_wait[i] = seat_hold_support is not None and not unloading
         if seat_wait[i]:
             issued_pad[i] = issued_pad[i-1]
         base_target = previous_base if (seat_wait[i] or transport_lock[i]) else goal
         scale = slow_factor_rows[i] if _slow_on else 1.
         bound = np.r_[base_step_xy, base_step_xy, base_step_yaw]*scale
+        if fixed_station is not None:
+            base_target = fixed_station
         base_delta = np.clip(base_target-previous_base, -bound, bound)
         issued_base[i] = previous_base + base_delta
         target_position = target_p[i]
@@ -2326,6 +2901,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 grasp_targets = source_pad if execution_seed is not None else pad
                 acquisition_grasp = (candidate_anchor.copy() if candidate is not None or mesh_handoff
                                      else np.linalg.solve(reference[close_row], grasp_targets[close_row]))
+                if station_pickup_grasp is not None and not ever_lifted:
+                    if object_ids[close_row] != station_plan["pickup_grasp"]["object_id"]:
+                        raise ValueError("Release station pickup grasp uses a different object")
+                    acquisition_grasp = station_pickup_grasp.copy()
                 if same_support_regrasp:
                     acquisition_grasp = released_grasp_anchor.copy()
                 grasp_world = object_pose @ acquisition_grasp
@@ -2473,6 +3052,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                     target_position = measured_seat_pad[:3,3]
                     target_rotation = measured_seat_pad[:3,:3]
                     measured_seat_rows[i] = True
+        force_seat_solve = False
         if (terminal and placing and prev_contact and not unloading and not retreating
                 and not support_collision_substeps[i-1]):
             measured = actual_object[i-1]
@@ -2496,37 +3076,189 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 goal_object[2, 3] = bottom - (release_vertices @ goal_object[2, :3]).min()
             if not inside or not loaded or measured_seat_pad is None:
                 measured_seat_pad = goal_object @ np.linalg.solve(measured, actual_pad[i-1])
+            if terminal_load_feedback:
+                if terminal_seat_grasp is None:
+                    terminal_seat_grasp = (seat_approach_grasp.copy() if seat_approach_grasp is not None
+                                           else np.linalg.solve(measured, actual_pad[i-1]))
+                if inside:
+                    if terminal_transfer_row:
+                        if terminal_seat_xy is None:
+                            terminal_seat_xy = measured[:2,3].copy()
+                        goal_object[:2,3] = terminal_seat_xy
+                    goal_object[2, 3] = top - (release_vertices @ goal_object[2, :3]).min()
+                    seat_pad = goal_object @ terminal_seat_grasp
+                    if terminal_seat_z is None:
+                        terminal_seat_z = max(seat_pad[2, 3], measured_seat_pad[2, 3])
+                    weight_impulse = mass * 9.81 * steps[i-1] / 250.
+                    error = np.clip(1. - held_support_impulse[i-1] / weight_impulse, -1., 1.)
+                    step = 2. * rest_span_m * substeps / (transfer_count * args.stable_support_frames)
+                    terminal_seat_z = np.clip(terminal_seat_z - step * error,
+                                              seat_pad[2, 3] - rest_span_m, seat_pad[2, 3] + rest_span_m)
+                    seat_pad[2, 3] = terminal_seat_z
+                    measured_seat_pad = seat_pad
+                    terminal_load_rows.append(i)
+                    force_seat_solve = True
+                else:
+                    terminal_seat_z = None
             target_position = measured_seat_pad[:3, 3]
             target_rotation = measured_seat_pad[:3, :3]
             measured_seat_rows[i] = True
             align_loaded_seat = False
         if align_loaded_seat:
             measured = actual_object[i-1]
-            corrected = measured.copy()
-            corrected[:3, :3] = scene_supported_reference[placement_request[i], :3, :3]
-            # Keep the bottom at its measured height while correcting the tilt.
-            bottom = (release_vertices @ measured[2, :3]).min() + measured[2, 3]
-            vertices = release_vertices @ corrected[:3, :3].T + measured[:3, 3]
+            corrected = scene_supported_reference[placement_request[i]].copy()
+            if seat_correction_grasp is None:
+                # Re-estimating the grasp each row feeds slip and recoil into the seating target.
+                seat_correction_grasp = np.linalg.solve(measured, actual_pad[i-1])
+                seat_correction_xy = measured[:2, 3].copy()
+            corrected[:2, 3] = seat_correction_xy
+            vertices = release_vertices @ corrected[:3, :3].T + corrected[:3, 3]
             top, inside = _support_seat_surface(vertices, supports[support])
-            if inside and not seat_loaded and prev_contact and not support_collision_substeps[i-1]:
-                bottom -= min(max(0., bottom - top) + .0006,
-                              2.*rest_span_m*substeps/transfer_count)
+            if not inside:
+                offset = scene_supported_reference[placement_request[i], :2, 3] - seat_correction_xy
+                seat_correction_xy += offset * min(1., base_step_xy / max(np.linalg.norm(offset), 1e-12))
+                corrected[:2, 3] = seat_correction_xy
+                vertices = release_vertices @ corrected[:3, :3].T + corrected[:3, 3]
+                top, inside = _support_seat_surface(vertices, supports[support])
+            bottom = (release_vertices @ measured[2, :3]).min() + measured[2, 3]
+            if inside:
+                descent = 2. * rest_span_m * substeps / transfer_count
+                bottom = max(top, bottom - descent)
             corrected[2, 3] = bottom - (release_vertices @ corrected[2, :3]).min()
-            goal_pad = corrected @ np.linalg.solve(measured, actual_pad[i-1])
+            goal_pad = corrected @ seat_correction_grasp
+            if seat_previous_corrected is not None:
+                # Compensate the prior seating pose's residual within the existing
+                # task-space step budget. Keep the corrected support goal as the reference.
+                residual = seat_previous_corrected[:3, :3] @ measured[:3, :3].T
+                compensated = goal_pad.copy()
+                compensated[:3, :3] = residual @ goal_pad[:3, :3]
+                compensated[:3, 3] += seat_previous_corrected[:3, 3] - measured[:3, 3]
+                if inside and not seat_loaded and prev_contact and not support_collision_substeps[i-1]:
+                    # Recover the measured vertical tracking shortfall while the
+                    # object is still pinched. The support test uses force readback.
+                    lag_z = actual_pad[i-1, 2, 3] - right_task_pad[i-1, 2, 3]
+                    compensated[2, 3] = min(compensated[2, 3], goal_pad[2, 3] - max(0., lag_z))
+                goal_pad = bounded_pad_step(
+                    goal_pad, compensated, base_step_xy, base_step_yaw)
+            seat_previous_corrected = corrected
             target_position, target_rotation = goal_pad[:3, 3], goal_pad[:3, :3]
+        else:
+            seat_previous_corrected = None
+        guard_release = bool(i and args.rest_before_source_rejoin and release_open_latched)
+        if guard_release:
+            if retreat_origin is None:
+                retreat_origin = actual_pad[i-1].copy()
+            retreating = True
+            issued_base[i] = previous_base
         if retreating:
             current_pad = actual_pad[i-1]
-            travelled = np.linalg.norm(current_pad[:3, 3]-retreat_origin[:3, 3])
-            step_m = max(0., min(base_step_xy, 2.*rg.PAD_FWD-travelled))
+            object_center = actual_object[i-1, :3, 3]
+            object_motion = (np.linalg.norm(object_dynamic.get_linear_velocity())
+                             + object_radius*np.linalg.norm(object_dynamic.get_angular_velocity())) * substeps/250.
+            required_gap = 2.*rg.PAD_FWD
+            current_gap = np.linalg.norm(current_pad[:3, 3]-object_center) - object_radius - object_motion
+            target_gap = required_gap
+            if guard_release and not withdrawal_seen and current_gap < required_gap:
+                # Command past the clearance boundary by one physical tick.
+                # Measured tracking otherwise can approach it without crossing.
+                target_gap += base_step_xy / substeps
+            step_m = max(0., min(base_step_xy, target_gap-current_gap))
+            if guard_release and not (measured_opening[i-1] or withdrawal_seen):
+                step_m = 0.
             direction = (withdrawal_direction(robot, object_dynamic, current_pad, step_m,
                                               substeps/250, supports.get(support),
                                               float(meta.get("support_height_m", .045)))
                          if step_m else np.zeros(3))
             target_position = current_pad[:3, 3] + step_m*direction
             target_rotation = retreat_origin[:3, :3]
+            source_retreat = source_pad[i]
+            source_gap = (np.linalg.norm(source_retreat[:3, 3]-object_center)
+                          - object_radius - object_motion)
+            if (not guard_release and source_gap >= required_gap
+                    and tool_support_lift(robot, current_pad, source_retreat, supports.get(support)) <= 1e-6):
+                target_position = source_retreat[:3, 3]
+                target_rotation = source_retreat[:3, :3]
+            elif guard_release:
+                guarded_rest_rows[i] = not rest_before_rejoin_verified
+                if rest_before_rejoin_verified:
+                    if terminal and release_source_start >= 0:
+                        keepout = object_radius + object_motion + required_gap
+                        if release_source_cursor < 0:
+                            # The authored release itself can still be inside
+                            # the keep-out. Begin at its first clear retreat pose.
+                            source_xyz = source_pad[release_source_start:original_count, :3, 3]
+                            release_center = scene_supported_reference[release_source_start, :3, 3]
+                            reference_gap = np.linalg.norm(source_xyz - release_center, axis=1)
+                            measured_gap = np.linalg.norm(source_xyz - object_center, axis=1)
+                            # Select the authored entry with a step of nominal
+                            # margin. The live object still gates every move.
+                            clear_source = np.flatnonzero(
+                                (reference_gap >= object_radius + required_gap + base_step_xy)
+                                & (measured_gap >= keepout))
+                            if len(clear_source):
+                                release_source_cursor = release_source_start + int(clear_source[0])
+                        elif release_source_reached[i-1]:
+                            release_source_cursor = min(release_source_cursor + 1, original_count - 1)
+                        if release_source_cursor >= 0:
+                            source_retreat = source_pad[release_source_cursor].copy()
+                            # Preserve source XY and rotation. Raise the source
+                            # target only by the tool's collision-envelope deficit.
+                            release_source_support_lift_m[i] = max(
+                                tool_support_lift(robot, current_pad, source_retreat, table)
+                                for table in supports.values())
+                            source_retreat[2, 3] += release_source_support_lift_m[i]
+                            release_source_rows[i] = release_source_cursor
+                    if getattr(args, "continuous_release_rejoin", False):
+                        rejoin_pad = bounded_release_rejoin(
+                            current_pad, right_task_pad[i-1], source_retreat, object_center,
+                            object_radius + object_motion + required_gap, base_step_xy, base_step_yaw)
+                        target_position = right_task_pad[i-1, :3, 3]
+                        target_rotation = right_task_pad[i-1, :3, :3]
+                        clear = rejoin_pad is not None
+                    else:
+                        rejoin_pad = bounded_pad_step(current_pad, source_retreat, base_step_xy, base_step_yaw)
+                        delta = rejoin_pad[:3, 3] - current_pad[:3, 3]
+                        along = np.clip((object_center-current_pad[:3, 3]) @ delta / max(delta @ delta, 1e-12), 0., 1.)
+                        closest = current_pad[:3, 3] + along*delta
+                        clear = np.linalg.norm(closest-object_center) - object_radius - object_motion >= required_gap
+                    if clear:
+                        middle = bounded_pad_step(current_pad, rejoin_pad, base_step_xy / 2., base_step_yaw / 2.)
+                        lift = max(tool_support_lift(robot, current_pad, sample, table)
+                                   for table in supports.values() for sample in (middle, rejoin_pad))
+                        if lift > 1e-6 and release_source_rows[i] >= 0:
+                            # An intermediate pose may catch a table edge even
+                            # with a clear goal. Raise in place before crossing.
+                            above = right_task_pad[i-1].copy()
+                            above[2, 3] += min(lift, base_step_xy)
+                            rejoin_pad = bounded_release_rejoin(
+                                current_pad, right_task_pad[i-1], above, object_center,
+                                object_radius + object_motion + required_gap, base_step_xy, base_step_yaw)
+                            if rejoin_pad is not None:
+                                middle = bounded_pad_step(current_pad, rejoin_pad, base_step_xy / 2., base_step_yaw / 2.)
+                                lift = max(tool_support_lift(robot, current_pad, sample, table)
+                                           for table in supports.values() for sample in (middle, rejoin_pad))
+                        if rejoin_pad is not None and lift <= 1e-6:
+                            target_position, target_rotation = rejoin_pad[:3, 3], rejoin_pad[:3, :3]
+                            guarded_rejoin_rows[i] = True
+                elif not (measured_opening[i-1] or withdrawal_seen):
+                    target_position, target_rotation = retreat_origin[:3, 3], retreat_origin[:3, :3]
+                elif withdrawal_seen and current_gap >= required_gap:
+                    target_position, target_rotation = right_task_pad[i-1, :3, 3], retreat_origin[:3, :3]
+                if getattr(args, "continuous_release_rejoin", False) and not rest_before_rejoin_verified:
+                    desired = retreat_origin.copy()
+                    desired[:3, 3], desired[:3, :3] = target_position, target_rotation
+                    # Two interpolation steps for each former full retreat step.
+                    limited = bounded_pad_step(right_task_pad[i-1], desired, base_step_xy / 2., base_step_yaw)
+                    target_position, target_rotation = limited[:3, 3], limited[:3, :3]
         elif unloading:
             target_position = seat_anchor[:3, 3]
             target_rotation = seat_anchor[:3, :3]
+        arm_only_withdrawal = bool(i and retreating and args.keep_torso_on_withdrawal)
+        if arm_only_withdrawal:
+            desired = right_task_pad[i-1].copy()
+            desired[:3, 3], desired[:3, :3] = target_position, target_rotation
+            limited = bounded_pad_step(right_task_pad[i-1], desired, base_step_xy, base_step_yaw)
+            target_position, target_rotation = limited[:3, 3], limited[:3, :3]
         if unloading or retreating or align_loaded_seat:
             base_delta[:] = 0.
             issued_base[i] = previous_base
@@ -2606,12 +3338,14 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         # 而是以上一帧实际解为种子, 在钉住的站位上把臂重解到当前 pad 目标: 固定站位
         # 完成接近/闭爪/抬升 (复核: "等待时应给仍可执行的固定站位抓取/抬升目标")。
         # 每帧步进受 joint_step_max 限制, 解出且躯干包络内、不比上一帧更差才采纳。
-        continuous_seat = same_support_placement and placement_candidate and len(arm) == 10
+        loaded_seat = (args.continuous_seat_ik and placing and carry_lower_settled
+                       and right_holding and not current_auth and not retreating)
+        continuous_seat = len(arm) == 10 and ((same_support_placement and placement_candidate) or loaded_seat)
         acquire_solve = bool(i and staged_acquire)
         recovery_solve = bool(measured_rearm and carry_lift_correction_mm[i])
         measured_seed = (rejoin_active or continuous_seat or unloading or retreating or acquire_solve
                          or recovery_solve or measured_seat_rows[i] or align_loaded_seat)
-        if (seat_wait[i] or (base_delayed[i] and not acquire_solve and not unloading and not retreating and not continuous_seat and not carry_lift_correction_mm[i]) or
+        if ((seat_wait[i] and not force_seat_solve) or (base_delayed[i] and not acquire_solve and not unloading and not retreating and not continuous_seat and not carry_lift_correction_mm[i]) or
                 (blocked_carry and lifted_this_grasp and not placing and not continuous_seat and not retreating
                  and not carry_lift_correction_mm[i]) or
                 (carry_lower_started_rows[i] and not carry_lower_settled)):
@@ -2625,6 +3359,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             scratch = seat_kinematics[1]
             scratch_q = scratch.get_qpos()
             _seed = q_actual[i-1, arm].copy() if measured_seed else previous_arm.copy()
+            if arm_only_withdrawal:
+                _seed[6:10] = previous_arm[6:10]
             scratch_q[scratch_arm_idx] = _seed
             scratch.set_root_pose(bp.se2_pose(*issued_base[i]))
             scratch.set_qpos(scratch_q)
@@ -2651,13 +3387,34 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 pink_calls[i] = True
                 branch_target = None
                 branch_target_row = None
+            elif arm_only_withdrawal:
+                # Keep a substep of actuator tracking margin inside the same URDF stops.
+                wrist_lo, wrist_hi, _ = passive_release_bounds(
+                    limits[:6], previous_arm[:6], _seed[:6], joint_radius, substeps)
+                wrist_seed = np.clip(_seed[:6], wrist_lo, wrist_hi)
+                solved = previous_arm[:count].copy()
+                solved[:6] = bp.limit_aware_resolve(
+                    scratch, "right", scratch_arm_idx[:6], wrist_seed, wrist_lo, wrist_hi,
+                    w_pos=42., w_ori=w_ori, target=(target_position, target_rotation),
+                    posture_reference=previous_arm[:6], posture_weight=solve_options["w_cont"])
             else:
+                local_posture = unloading or retreating or recovery_solve or loaded_seat or align_loaded_seat
+                release_posture = previous_arm[:count] if local_posture else q_plan[i, :count]
+                # Keep the verified seating solve until the jaws actually open.
+                fit_posture = station_plan is not None and station_plan.get("fixed_station_posture") and (
+                    (station_plan_active and guard_release) or (
+                        station_plan.get("posture_only") and support == station_plan["support_id"]
+                        and retreating and station_ready(
+                            history, previous_base, station_goal_world - base_offset, base_step_xy, base_step_yaw)))
+                if (fit_posture and i and (measured_opening[i-1] or withdrawal_seen)
+                        and not rest_before_rejoin_verified):
+                    release_posture = previous_arm[:count].copy()
+                    release_posture[6:10] = station_torso
                 solved = bp.limit_aware_resolve(scratch, "right", scratch_arm_idx[:count],
                                                 _seed[:count], lo, hi,
                                                 w_pos=42., w_ori=w_ori,
                                                 target=(target_position, target_rotation),
-                                                posture_reference=(previous_arm[:count] if unloading or retreating or recovery_solve
-                                                                   else q_plan[i, :count] if measured_seed else None),
+                                                posture_reference=release_posture if measured_seed else None,
                                                 posture_weight=(0. if rehomed_station_rows[i] else solve_options["w_cont"] if measured_seed else 0.),
                                                 **posture_cost)
             new_p, new_r = bp._gripper_pad_fk(scratch, "right", scratch_arm_idx[:count], solved)
@@ -2739,7 +3496,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             arm_target = q_plan[i]
         if not seat_wait[i]:
             seat_descent = 0.
-        if (seat_wait[i] and not current_auth and right_holding and seat_descent < .008
+        if (seat_wait[i] and not force_seat_solve and not current_auth and right_holding and seat_descent < .008
                 and bilateral_substeps[i-1] >= np.ceil(.6*steps[i-1])
                 and not support_collision_substeps[i-1]
                 and held_support_impulse[i-1] < support_fraction*mass*9.81*steps[i-1]/250):
@@ -2774,6 +3531,44 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         arm_bound = np.deg2rad(joint_step_max)*scale
         issued_arm[i] = previous_arm + np.clip(arm_target-previous_arm, -arm_bound, arm_bound)
         issued_arm[i] = np.clip(issued_arm[i], limits[:, 0], limits[:, 1])
+        reserve_left = bool(getattr(args, "reserve_passive_release_joints", False) and guard_release)
+        passive_left = (
+            getattr(args, "refit_passive_wrist", False) and i and (not terminal or reserve_left) and left_valid[i]
+            and not left_holding and not bilateral_left[i-1]
+            and (len(plans) < 2 or not plans[1].holder[i])
+            and seat_kinematics is not None and (measured_seed or fixed_stance_resolved[i]))
+        if passive_left:
+            # The active-hand correction may change the shared torso. Refit the
+            # free left arm in that same commanded base/torso, without changing either.
+            scratch = seat_kinematics[1]
+            scratch_q = scratch.get_qpos()
+            scratch_q[scratch_arm_idx] = issued_arm[i]
+            scratch.set_root_pose(bp.se2_pose(*issued_base[i]))
+            scratch.set_qpos(scratch_q)
+            left_indices = scratch_arm_idx[10:]
+            left_now = issued_arm[i, 10:].copy()
+            left_low = np.maximum(limits[10:, 0], previous_arm[10:] - arm_bound)
+            left_high = np.minimum(limits[10:, 1], previous_arm[10:] + arm_bound)
+            posture = {}
+            if reserve_left:
+                left_low, left_high, reserve = passive_release_bounds(
+                    limits[10:], previous_arm[10:], q_actual[i-1, arm[10:]], arm_bound, substeps)
+                left_now = np.clip(previous_arm[10:], left_low, left_high)
+                issued_arm[i, 10:] = left_now
+                posture = dict(posture_reference=left_now, posture_weight=solve_options["w_cont"])
+                passive_release_reserves.append((i, reserve.copy()))
+            left_seed = np.clip(q_actual[i-1, arm[10:]], left_low, left_high)
+            goal_p, goal_r = pad_left[i, :3, 3], pad_left[i, :3, :3]
+            solved = bp.limit_aware_resolve(
+                scratch, "left", left_indices, left_seed, left_low, left_high,
+                w_pos=42., w_ori=w_ori, target=(goal_p, goal_r), **posture)
+            nominal_p, nominal_r = bp._gripper_pad_fk(scratch, "left", left_indices, left_now)
+            solved_p, solved_r = bp._gripper_pad_fk(scratch, "left", left_indices, solved)
+            before = 42.**2 * np.sum((nominal_p-goal_p)**2) + w_ori**2 * np.sum((nominal_r-goal_r)**2)
+            after = 42.**2 * np.sum((solved_p-goal_p)**2) + w_ori**2 * np.sum((solved_r-goal_r)**2)
+            if after < before:
+                issued_arm[i, 10:] = solved
+                passive_wrist_refit_rows.append(int(frames[i]))
         arm_delta = issued_arm[i] - previous_arm
         lift_transition = i < lift_retime_end
         if lift_transition or (args.carry_path == "source" and carry_permitted_rows[i] and not carry_lower_settled):
@@ -2790,12 +3585,20 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             substeps += lift_extra_substeps[i]
             steps[i] = substeps
             physics_frame_offsets[i+1] = physics_frame_offsets[i] + substeps
-        if ((args.carry_corridor or args.auto_grasp) and i and carrying
+        preserve_carry_row = preserve_carry and carry_permitted_rows[i] and i < carry_hover_row
+        if ((args.carry_corridor or args.auto_grasp or preserve_carry_row) and i and carrying
                 and carry_anchor is not None and not carry_lower_settled):
             carry_robot.set_root_pose(bp.se2_pose(*previous_base))
             previous_command, _ = bp._gripper_pad_fk(carry_robot, "right", carry_arm, previous_arm)
             lag = np.linalg.norm(actual_pad[i-1, :3, 3] - previous_command)
-            ratio = np.clip(lag / base_step_xy, 1., 2.)
+            budget = base_step_xy
+            if preserve_carry_row:
+                stride = np.linalg.norm(target_position - right_task_pad[i-1, :3, 3])
+                # Give tracking extra time when lag exceeds the next source
+                # step. One physical tick of the existing command limit avoids
+                # dividing by an almost stationary waypoint.
+                budget = np.clip(stride, base_step_xy / substeps, base_step_xy)
+            ratio = np.clip(lag / budget, 1., 2.)
             carry_feedback_extra_substeps[i] = int(np.ceil(substeps * (ratio - 1.)))
             substeps += carry_feedback_extra_substeps[i]
             steps[i] = substeps
@@ -2810,6 +3613,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         left_current_auth = bool(i and authorized_left[i-1] and support == support_ids[i-1]
                                  and base_settled[i])
         left_gate = left_gates.setdefault(support, ReleaseGate(args.stable_support_frames)) if support and grip_left is not None else None
+        if executed_grip_left is not None:
+            executed_grip_left[i] = np.nan  # No active left-finger command on an unobserved row.
         if grip_left is not None and left_valid[i]:
             desired_left = grip_left[i]
             if len(plans) > 1 and plans[1].holder[i]:
@@ -2821,20 +3626,37 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 desired_left = left_command
             if left_current_auth and left_asked > max(left_command) and left_open_reference is None:
                 left_open_reference = q_actual[i-1, left_fingers].copy()
-            for j, value in zip(left_fingers, desired_left):
+            for col, (j, value) in enumerate(zip(left_fingers, desired_left)):
                 bounds = joints[j].get_limits()[0]
-                joints[j].set_drive_target(float(np.clip(value, *bounds)))
+                issued_value = float(np.clip(value, *bounds))
+                joints[j].set_drive_target(issued_value)
+                executed_grip_left[i, col] = issued_value
             left_command = np.asarray(desired_left).copy()
         if unloading and current_auth and desired_width > commanded_width and not release_started:
             jaw_command = q_actual[i-1, fingers].copy()
             release_started = True
-        if args.settled_release and not unloading:
+        if args.settled_release and not (unloading or supported_unload):
             for j in fingers:
                 joints[j].set_drive_property(stiffness=finger_stiffness, damping=120., force_limit=28.)
+                drive_stiffness[j], drive_damping[j], drive_force_limit[j] = finger_stiffness, 120., 28.
         for j in fingers:
             joints[j].set_drive_target(desired_width)
         executed_grip[i] = desired_width
         release_jaw_targets[i] = desired_width
+        drive_axes, drive_start, drive_delta = arm, previous_arm, arm_delta
+        if coordination is not None:
+            nominal = np.r_[issued_arm[i], q[left]] if len(arm) == 10 else issued_arm[i]
+            destination = carry_release_row
+            if destination < 0 and lifted_this_grasp and right_holding:
+                destination = next((k for k in sorted(requested_open) if k >= i), -1)
+            remaining = (max(0, destination - i) / playback_fps
+                         if i and destination >= 0 and right_holding and lifted_this_grasp else np.inf)
+            coordinated_start, drive_end = coordination.command(
+                nominal, issued_base[i] + base_offset, actual_object[i-1,:3,3] if i else reference[0,:3,3],
+                remaining, substeps/250., arm_bound, 1.875 if lift_transition else 1.)
+            if coordination.started:
+                drive_axes, drive_start = coordination_axes, coordinated_start
+                drive_delta = drive_end - drive_start
         for sub in range(int(substeps)):
             u = (sub+1)/substeps
             if lift_transition:
@@ -2842,16 +3664,16 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 derivative = 30.*u*u*(1.-u)**2
             else:
                 progress, derivative = u, 1.
-            arm_velocity = arm_delta*250/substeps*derivative
+            arm_velocity = drive_delta*250/substeps*derivative
             base_velocity = base_delta*250/substeps*derivative
-            for j, value, velocity in zip(arm, previous_arm + arm_delta*progress, arm_velocity):
+            for j, value, velocity in zip(drive_axes, drive_start + drive_delta*progress, arm_velocity):
                 joints[j].set_drive_target(float(value))
                 joints[j].set_drive_velocity_target(float(velocity))
             for j, value, velocity in zip(planar, previous_base+base_delta*progress+base_offset,
                                           base_velocity):
                 joints[j].set_drive_target(float(value))
                 joints[j].set_drive_velocity_target(float(velocity))
-            if unloading:
+            if unloading or supported_unload:
                 transfer_steps += 1
                 transfer_progress = min(1., transfer_steps/transfer_count)
                 # Once the support carries the object, taper inward force to its weight.
@@ -2859,11 +3681,24 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 release_finger_force_n[i] = force_limit
                 for j in fingers:
                     joints[j].set_drive_property(stiffness=finger_stiffness, damping=120., force_limit=force_limit)
+                    drive_stiffness[j], drive_damping[j], drive_force_limit[j] = finger_stiffness, 120., force_limit
                 if release_started:
-                    jaw_command += np.clip(desired_width-jaw_command, 0., jaw_max/transfer_count)
+                    jaw_command += np.clip(desired_width-jaw_command, 0., release_jaw_step)
                     for j, position in zip(fingers, jaw_command):
                         joints[j].set_drive_target(float(position))
                     release_jaw_targets[i] = jaw_command
+            elif support_unload_enabled:
+                transfer_steps = max(0, transfer_steps-1)
+            if record_issued_drives:
+                issued_drive_targets.append(
+                    [float(np.asarray(j.get_drive_target()).reshape(-1)[0]) for j in joints])
+                issued_drive_velocity_targets.append(
+                    [float(np.asarray(j.get_drive_velocity_target()).reshape(-1)[0]) for j in joints])
+                issued_drive_stiffness.append(drive_stiffness.copy())
+                issued_drive_damping.append(drive_damping.copy())
+                issued_drive_force_limit.append(drive_force_limit.copy())
+                issued_drive_source_row.append(i)
+                issued_drive_substep_in_frame.append(sub)
             rg.step_sim(scene, robot)
             sub_fingers = set()
             sub_left = set()
@@ -2873,6 +3708,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             self_contact_pairs = set()
             ground_hit = False
             has_other_object_contact = False
+            substep_support_impulse = {name: 0. for name in supports}
+            substep_finger_impulse = np.zeros(2)
+            if record_issued_drives:
+                substep_left_finger_impulse = np.zeros(2)
             for contact in scene.get_contacts():
                 a, b = (body.get_entity().get_name() for body in contact.bodies)
                 contact_impulse = sum(float(np.linalg.norm(point.impulse)) for point in contact.points)
@@ -2897,7 +3736,14 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                     load_points = [point for point in contact.points
                                    if abs(float(point.normal[2])) > .8 and abs(float(point.impulse[2])) > 1e-6]
                     vertical = sum(abs(float(point.impulse[2])) for point in load_points)
+                    if terminal_transfer_row and other == support:
+                        vertical = max(0., (1 if a == object_id else -1) * sum(
+                            float(point.impulse[2]) for point in contact.points))
+                    substep_support_impulse[other] += vertical
                     frame_load[other] += vertical
+                    if verify_signed_release_support and other == release_open_support:
+                        signed_release_support += (1 if a == object_id else -1) * sum(
+                            float(point.impulse[2]) for point in contact.points)
                     if load_points:
                         frame_support_height[other] = max(
                             frame_support_height[other], *(float(point.position[2]) for point in load_points))
@@ -2905,14 +3751,32 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                         sub_load += vertical
                 if other in finger_links:
                     sub_fingers.add(other)
+                    substep_finger_impulse[right_finger_index[other]] += sum(
+                        float(np.linalg.norm(point.impulse)) for point in contact.points)
                     if execution_seed is not None:
                         impulse = sum(abs(float(np.dot(point.impulse, point.normal)))
                                       for point in contact.points)
                         grasp_normal_force_n[i, right_finger_index[other]] += impulse * 250 / substeps
                 elif other in left_finger_links:
                     sub_left.add(other)
+                    if record_issued_drives:
+                        substep_left_finger_impulse[left_finger_index[other]] += contact_impulse
                 elif other != support:
                     has_other_object_contact = True
+            if record_issued_drives:
+                issued_drive_measured_qpos.append(robot.get_qpos().copy())
+                issued_drive_measured_qvel.append(robot.get_qvel().copy())
+                issued_drive_measured_object_pose.append(body.get_pose().to_transformation_matrix().copy())
+                issued_drive_measured_object_linear_velocity.append(
+                    np.asarray(object_dynamic.get_linear_velocity()).copy())
+                issued_drive_measured_object_angular_velocity.append(
+                    np.asarray(object_dynamic.get_angular_velocity()).copy())
+                issued_drive_support_impulse.append([substep_support_impulse[name] for name in supports])
+                issued_drive_finger_impulse.append(substep_finger_impulse.copy())
+                issued_drive_left_finger_impulse.append(substep_left_finger_impulse)
+                issued_drive_support_collision.append(robot_hit_support)
+                issued_drive_self_collision.append(bool(self_contact_pairs))
+                issued_drive_bilateral_contact.append(finger_links <= sub_fingers)
             ground_contact[i] += int(ground_hit)
             finger_contacts.update(sub_fingers)
             if finger_links <= sub_fingers:
@@ -2933,8 +3797,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                 axis = body.get_pose().to_transformation_matrix()[:3, 2]
                 seat_axis = scene_supported_reference[placement_request[i], :3, 2]
                 stable_step = (sub_load > 1e-6 and not robot_hit_support
-                               and axis @ seat_axis >= np.cos(np.deg2rad(8.))
-                               and speed*transfer_duration <= rest_span_m)
+                               and axis @ seat_axis >= seat_alignment_cos
+                               and speed*stability_horizon_s <= rest_span_m)
                 seated_stable_steps = seated_stable_steps + 1 if stable_step else 0
                 release_stable_steps[i] = seated_stable_steps
             support_collision_substeps[i] += int(robot_hit_support)
@@ -3010,7 +3874,38 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         withdrawal_clear = bool(current_auth and measured_opening[i] and not finger_contacts
                                 and frame_load.get(support, 0.) >= threshold
                                 and support_only_substeps[i] == substeps)
+        if verify_signed_release_support and release_open_latched:
+            # The authorized command is already latched. After actual opening,
+            # a rough seat can support the object via inclined contact normals.
+            withdrawal_clear = bool(
+                measured_opening[i] and support == release_open_support
+                and object_id == release_open_object and base_settled[i]
+                and not finger_contacts and not support_collision_substeps[i]
+                and signed_release_support >= threshold and support_only_substeps[i] == substeps)
+        if guard_release:
+            physical_gap = np.linalg.norm(actual_pad[i, :3, 3] - actual_object[i, :3, 3]) - object_radius
+            withdrawal_clear &= physical_gap >= 2.*rg.PAD_FWD and not support_collision_substeps[i]
+            clean = (withdrawal_clear or withdrawal_seen) and support == release_open_support and (
+                support_only_substeps[i] == substeps and not support_collision_substeps[i] and not ground_contact[i])
+            if clean and not rest_before_rejoin_verified:
+                if rest_check_start < 0:
+                    rest_check_start = i
+                check = slice(rest_check_start, i+1)
+                rest_before_rejoin_verified = independent_rest_window(
+                    steps[check], np.ones(i+1-rest_check_start, dtype=bool),
+                    actual_object[check, :3, 3], rest_span_m) is not None
+            elif not clean:
+                rest_check_start = -1
         withdrawal[i] = withdrawal_clear
+        if release_source_rows[i] >= 0 and guarded_rejoin_rows[i]:
+            goal_pad = source_pad[release_source_rows[i]].copy()
+            goal_pad[2, 3] += release_source_support_lift_m[i]
+            measured = actual_pad[i]
+            release_source_reached[i] = (
+                np.linalg.norm(measured[:3, 3] - goal_pad[:3, 3]) <= base_step_xy
+                and Rotation.from_matrix(measured[:3, :3].T @ goal_pad[:3, :3]).magnitude() <= base_step_yaw
+                and support_only_substeps[i] == substeps and not support_collision_substeps[i]
+                and not (self_collision_links[i] - finger_pair_contacts) and not ground_contact[i])
         if left_gate is not None:
             if bilateral_left[i] >= np.ceil(.6*substeps):
                 left_contact_steps += substeps
@@ -3042,7 +3937,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             release_intent = bool(lifted_this_grasp and i >= release_idx and not withdrawal_seen
                                   and support == declared_handoff["target_support"])
         auth = gate.update(i, loads, thresholds, bilateral_map, withdrawal_clear,
-                           release_intent=release_intent)
+                           release_intent=release_intent,
+                           effective_support=effective_support_overrides.get(i))
         authorized[i] = auth
         if withdrawal_clear:
             if args.settled_release:
@@ -3074,6 +3970,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
             post_release_grasp_pending = False
         commanded_width = desired_width
 
+    coordination_trace = {}
+    if coordination is not None:
+        commands = np.asarray(coordination.commands)
+        coordination_trace = dict(coordination_joint_indices=np.asarray(coordination_axes),
+                                  coordination_commands_rad=commands, coordination_level=coordination.levels,
+                                  nominal_arm_targets=issued_arm.copy())
+        issued_arm[:] = commands[:, :len(arm)]
     if pink_worker is not None:
         pink_worker.close()
 
@@ -3132,6 +4035,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     # its planar support with point-to-point motion <=5 mm for >=1 source second, with
     # no robot-support collision and no re-grasp during the window.
     rest_rows = []
+    rest_support_ids = support_ids.copy()
+    for row, name in effective_support_overrides.items():
+        rest_support_ids[row] = name
     for event in events:
         wd = np.flatnonzero(withdrawal[event+1:])
         if not len(wd):
@@ -3143,7 +4049,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         # Settling may briefly interrupt support after the hand clears. Search
         # only this release episode, then require a full uninterrupted second.
         tail = slice(start, n)
-        interrupted = np.flatnonzero(regrasp_contact[tail] | (support_ids[tail] != support_ids[event]))
+        interrupted = np.flatnonzero(regrasp_contact[tail] | (rest_support_ids[tail] != rest_support_ids[event]))
         episode_end = start + int(interrupted[0]) if len(interrupted) else n
         episode = slice(start, episode_end)
         stable = independent_rest_window(
@@ -3176,10 +4082,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                      hard_gate_torso_pitch_limit_deg=[float(v) for v in pitch_limit])
     _arm_actual = q_actual[:, arm]
     _margin_deg = np.minimum(_arm_actual - limits[:, 0], limits[:, 1] - _arm_actual).min(0) * 180. / np.pi
-    _finger_pair = {frozenset(("right_gripper_finger_link1", "right_gripper_finger_link2")),
-                    frozenset(("left_gripper_finger_link1", "left_gripper_finger_link2"))}
-    _gate_self_frames = [int(i) for i in range(n)
-                         if any(frozenset(pair) not in _finger_pair for pair in self_collision_links[i])]
+    _gate_self_frames = [int(i) for i in range(n) if self_collision_links[i] - finger_pair_contacts]
+    def locked_step_violation(base_history):
+        step = np.diff(base_history[:, :2], axis=0, prepend=base_history[:1, :2])
+        return transport_lock & (np.linalg.norm(step, axis=1)*1000 > _premature_mm)
+
+    unauthorized_issued = locked_step_violation(issued_base)
+    unauthorized_measured = locked_step_violation(q_actual[:, planar])
     hard_gates = dict(
         torso_pitch_limit_deg=[float(v) for v in pitch_limit],
         torso_pitch_actual_max_deg=[float(v) for v in _torso_max],
@@ -3194,7 +4103,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         bilateral_hold_confirmation_frames=int((bilateral_substeps >= max(1, int(np.ceil(_hold_min / 2.)))).sum()),
         lift_confirmed=ever_lifted,
         transport_confirmed_rows=int(transport_confirmed.sum()),
-        premature_transport_rows=int(premature_transport.sum()),
+        premature_transport_rows=int((unauthorized_issued | unauthorized_measured).sum()),
+        blocked_plan_transport_rows=int(premature_transport.sum()),
+        unauthorized_issued_transport_rows=int(unauthorized_issued.sum()),
+        unauthorized_measured_transport_rows=int(unauthorized_measured.sum()),
         release_events=int(len(measured_releases)),
         release_authorization_events=int(len(events)),
         release_required_load_bearing=True,
@@ -3207,6 +4119,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     auxiliary = {} if actual_pad_left is None else dict(
         actual_pad_left=actual_pad_left, target_pad_left=pad_left, left_pad_valid=left_valid,
         source_pad_left=source_pad_left)
+    if executed_grip_left is not None:
+        auxiliary["executed_grip_left"] = executed_grip_left
     policy_fields = dict(source_pad=source_pad, commanded_pad=issued_pad, right_task_pad=right_task_pad,
                          measured_rejoin_rows=measured_rejoin_rows,
                          approach_clearance_m=approach_clearance_m,
@@ -3214,6 +4128,9 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                          scene_supported_angle_deg=scene_supported_angle_deg,
                          scene_supported_pose_rows=scene_supported_pose_rows,
                          withdrawal_rejoin_rows=withdrawal_rejoin_rows,
+                         guarded_rest_rows=guarded_rest_rows, guarded_rejoin_rows=guarded_rejoin_rows,
+                         release_source_rows=release_source_rows, release_source_reached=release_source_reached,
+                         release_source_support_lift_m=release_source_support_lift_m,
                          hand_task_scales=priority,
                          bilateral_substeps_left=bilateral_left, ground_contact_substeps=ground_contact,
                          authorized_release_left=authorized_left,
@@ -3222,6 +4139,8 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
                          acquire_lock_rows=acquire_lock, transport_lock_rows=transport_lock,
                          pending_lift_rows=pending_lift_rows,
                          premature_transport_rows=premature_transport,
+                         unauthorized_issued_transport_rows=unauthorized_issued,
+                         unauthorized_measured_transport_rows=unauthorized_measured,
                          transport_authorized_rows=transport_authorized,
                          self_collision_substeps=self_collision_substeps,
                          live_carry_object_to_pad=live_carry_anchor,
@@ -3243,7 +4162,50 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     if terminal_rows:
         source_time_frames[original_count:] = frames[original_count - 1] + (
             np.arange(1, terminal_rows + 1) / (terminal_rows + 1))
-    np.savez_compressed(out/"multicontact_trace.npz",
+    issued_drive_fields = {}
+    if record_issued_drives:
+        captured = len(issued_drive_targets)
+        expected = int(steps.sum())
+        if captured != expected:
+            raise RuntimeError(f"issued-drive trace captured {captured}/{expected} executed substeps")
+        issued_drive_fields = dict(
+            issued_drive_schema_version=np.asarray(1, dtype=np.int16),
+            issued_drive_joint_names=issued_drive_joint_names,
+            issued_drive_modes=issued_drive_modes,
+            issued_drive_targets=np.asarray(issued_drive_targets, dtype=float),
+            issued_drive_velocity_targets=np.asarray(issued_drive_velocity_targets, dtype=float),
+            issued_drive_stiffness=np.asarray(issued_drive_stiffness, dtype=float),
+            issued_drive_damping=np.asarray(issued_drive_damping, dtype=float),
+            issued_drive_force_limit=np.asarray(issued_drive_force_limit, dtype=float),
+            issued_drive_source_row=np.asarray(issued_drive_source_row, dtype=np.int32),
+            issued_drive_substep_in_frame=np.asarray(issued_drive_substep_in_frame, dtype=np.int32),
+            issued_drive_time_s=np.arange(captured, dtype=float) * scene.get_timestep(),
+            issued_drive_measured_qpos=np.asarray(issued_drive_measured_qpos, dtype=float),
+            issued_drive_measured_qvel=np.asarray(issued_drive_measured_qvel, dtype=float),
+            issued_drive_measured_object_pose=np.asarray(issued_drive_measured_object_pose, dtype=float),
+            issued_drive_measured_object_linear_velocity_m_s=np.asarray(
+                issued_drive_measured_object_linear_velocity, dtype=float),
+            issued_drive_measured_object_angular_velocity_rad_s=np.asarray(
+                issued_drive_measured_object_angular_velocity, dtype=float),
+            issued_drive_support_impulse_ns=np.asarray(issued_drive_support_impulse, dtype=float),
+            issued_drive_finger_impulse_ns=np.asarray(issued_drive_finger_impulse, dtype=float),
+            issued_drive_left_finger_impulse_ns=np.asarray(issued_drive_left_finger_impulse, dtype=float),
+            issued_drive_left_finger_names=np.asarray(list(left_finger_index), dtype="U64"),
+            issued_drive_support_collision=np.asarray(issued_drive_support_collision, dtype=bool),
+            issued_drive_self_collision=np.asarray(issued_drive_self_collision, dtype=bool),
+            issued_drive_bilateral_contact=np.asarray(issued_drive_bilateral_contact, dtype=bool),
+            issued_drive_support_names=np.asarray(list(supports), dtype="U64"),
+            issued_drive_finger_names=np.asarray(
+                [f"right_gripper_finger_link{i}" for i in (1, 2)], dtype="U64"),
+            issued_drive_geometry_sha256=np.asarray(hashlib.sha256(geometry).hexdigest()),
+            initial_robot_qpos=initial_robot_qpos,
+            initial_robot_qvel=initial_robot_qvel,
+            initial_robot_joint_names=issued_drive_joint_names,
+            initial_object_pose=initial_object_pose,
+            initial_object_linear_velocity_m_s=initial_object_linear_velocity,
+            initial_object_angular_velocity_rad_s=initial_object_angular_velocity,
+            physics_timestep_s=np.asarray(scene.get_timestep(), dtype=float))
+    np.savez_compressed(out/"multicontact_trace.npz", **coordination_trace,
         loaded_pair_sha256=loaded_pair_sha256,
         head_ik_reference=head_reference, head_measured_pose=measured_head_pose, pink_acquire_rows=pink_calls,
         base_world_se2=q_actual[:, planar], base_world_se2_target=issued_base+base_offset,
@@ -3286,11 +4248,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         carry_corridor_clearance_mm=carry_corridor_clearance_mm,
         carry_reference_source_frames=carry_reference_source_frames,
         release_finger_force_n=release_finger_force_n, release_jaw_targets_m=release_jaw_targets,
+        release_jaw_request_m=release_jaw_request, release_execute_authorized=release_execute_authorized,
+        release_jaw_measured_m=q_actual[:, fingers],
         grasp_normal_force_n=grasp_normal_force_n,
         release_open_reset_rows=release_open_reset_rows,
         post_release_grasp_window_rows=post_release_grasp_window_rows,
         carry_lift_correction_mm=carry_lift_correction_mm,
-        **auxiliary, **policy_fields)
+        **auxiliary, **policy_fields, **issued_drive_fields)
     collision_link_records = [{"index": int(i), "source_frame": int(frames[i]),
                                "links": sorted(support_collision_links[i])}
                               for i in range(n) if support_collision_links[i]]
@@ -3323,6 +4287,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         source_fps=fps, playback_fps=playback_fps, simulation_seconds=float(steps.sum()/250),
         object_id=object_id, active_supports=sorted(active_supports),
         left_goal_frames=int(left_valid.sum()), base_reference_weight=w_base,
+        scene_geometry_correction_applied=bool(use_scene_geometry),
         contact_policy=probe is not None, progressive_body_motion=bool(probe is not None and args.progressive_motion),
         optimized_motion_rows=optimized_motion_rows, station_reference_advance_rows=float((station_phase-np.arange(n)).max()),
         station_reference_change_mm=float(np.linalg.norm(base_ref[:,:2]-original_base_ref[:,:2], axis=1).max()*1000),
@@ -3344,7 +4309,7 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
         robot_support_collision_links=link_summary,
         robot_self_collision_frames=int((self_collision_substeps > 0).sum()),
         robot_self_collision_links=self_link_summary,
-        base_settled_frames=int(base_settled.sum()),
+        fixed_base=bool(args.fixed_base), base_settled_frames=int(base_settled.sum()),
         base_arrival_delayed_frames=int(base_delayed.sum()),
         second_pass_smoothed_rows=int(second_smoothed_rows),
         released_rest_records=rest_rows,
@@ -3372,6 +4337,13 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     result["head_ik_rows"] = 0 if args.no_head_ik else result["head_reference_rows"]
     result["head_ik_uses_registered_xy"] = not args.no_head_ik and bool(np.isfinite(head_reference[:, 2]).any())
     result["source_camera_sha256"] = external_camera_sha
+    if camera_observations is not None:
+        result["source_camera_ik_enabled"] = not args.no_head_ik
+        result["source_camera_observed_frames"] = int(camera_valid.sum())
+        result["source_camera_only_after_verified_regrasp"] = protect_before_regrasp
+        result["source_camera_regrasp_gate_opened"] = bool(regrasp_contact.any())
+    if startup is not None:
+        result["validated_startup_ik"] = startup_ik
     result["pink_acquire_ik_frames"] = frames[pink_calls].tolist()
     if result["head_reference_rows"]:
         mask = np.isfinite(head_reference[:, 0])
@@ -3387,6 +4359,27 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     result["pending_lift_frames"] = int(pending_lift_rows.sum())
     result["transport_lock_frames"] = int(transport_lock.sum())
     result["transport_lock_source_frames"] = frames[np.flatnonzero(transport_lock)].tolist()
+    result["release_station_trials"] = release_station_trials
+    if station_plan is not None:
+        result["release_station_plan_sha256"] = station_plan_sha
+        if verify_signed_release_support:
+            result["post_open_support_force"] = "signed_world_vertical"
+        if rebase_all_arrivals:
+            result["other_arrival_grasps"] = other_arrival_grasps
+        if defer_regrasp:
+            result["deferred_regrasp"] = regrasp_evidence
+            result["effective_support_overrides"] = effective_support_overrides
+        if terminal_load_feedback:
+            result["terminal_load_feedback_rows"] = terminal_load_rows
+        result["release_station_plan_transitions"] = station_plan_transitions
+    result["release_station_xy_offset_m"] = (None if args.release_station_xy_offset_m is None
+                                             else [float(v) for v in args.release_station_xy_offset_m])
+    result["release_station_xy_injections"] = release_station_xy_injections
+    result["ik_object_gaze_phase"] = args.ik_object_gaze or "off"
+    result["ik_object_gaze_enabled"] = bool(args.ik_object_gaze)
+    result["continuous_seat_ik_enabled"] = bool(args.continuous_seat_ik)
+    result["carry_slip_feedback_enabled"] = bool(args.carry_slip_feedback)
+    result["premature_transport_tolerance_mm"] = _premature_mm
     result["premature_transport_frames"] = int(premature_transport.sum())
     result["premature_transport_source_frames"] = frames[np.flatnonzero(premature_transport)].tolist()
     result["transport_authorized_frames"] = int(transport_authorized.sum())
@@ -3414,6 +4407,14 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     result["scene_supported_goal_rows"] = int(scene_supported_pose_rows.sum())
     result["scene_supported_goal_max_angle_adjust_deg"] = float(np.max(scene_supported_angle_deg))
     result["withdrawal_rejoin_frames"] = int(withdrawal_rejoin_rows.sum())
+    result["guarded_rest_rows"] = int(guarded_rest_rows.sum())
+    result["guarded_rejoin_rows"] = int(guarded_rejoin_rows.sum())
+    if getattr(args, "reserve_passive_release_joints", False):
+        result["passive_release_joint_reserves"] = {
+            "control_rows": [row for row, _ in passive_release_reserves],
+            "degrees_by_row": [np.degrees(margin).tolist() for _, margin in passive_release_reserves],
+        }
+    result["continuous_release_rejoin_enabled"] = bool(getattr(args, "continuous_release_rejoin", False))
     result["measured_lock_rejoin_frames"] = int(measured_rejoin_rows.sum())
     result["carry_height_correction_frames"] = int(np.count_nonzero(carry_lift_correction_mm))
     if args.auto_grasp:
@@ -3436,6 +4437,10 @@ def replay(args, out, shared, probe=None, *, candidate=None, trial=False):
     if args.auto_grasp:
         result["automatic_grasp"] = {"selected": candidate, "proven_by_short_trial": candidate is not None}
     result["loaded_pair_sha256"] = loaded_pair_sha256
+    if getattr(args, "refit_passive_wrist", False):
+        result["passive_wrist_refit_control_rows"] = passive_wrist_refit_rows
+    if preflight_ik_sha256 is not None:
+        result["preflight_ik_seed_sha256"] = preflight_ik_sha256
     if execution_seed is not None:
         result["execution_handoff"] = {
             **declared_handoff,

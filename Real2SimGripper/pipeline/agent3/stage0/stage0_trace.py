@@ -68,7 +68,7 @@ def validate_trace(t):
         raise ValueError(f'trace missing {missing}')
     n = len(t['src_frames'])
     if n < 1 or t['src_frames'].dtype.kind not in 'iu' or not np.isfinite(t['src_frames']).all() \
-            or np.any(np.diff(t['src_frames']) <= 0):
+            or np.any(t['src_frames'] < 0) or np.any(t['src_frames'][1:] <= t['src_frames'][:-1]):
         raise ValueError('src_frames must be nonempty, finite, and strictly increasing integers')
     for key, shape in (('base_se2', (n, 3)), ('T_world_pad', (n, 4, 4)), ('grip', (n, 2)),
                        ('T_world_object', (n, 4, 4)), ('object_visible', (n,)),
@@ -189,7 +189,8 @@ def build_trace(config):
                 observed_key = mapping['map'].get('object_observed')
                 t['object_observed'] = _as_bool(z[observed_key], 'object_observed') if observed_key \
                     else t['object_visible'].copy()
-            for extra in ('grip_states', 'grip_state_names'):
+            for extra in ('grip_states', 'grip_state_names',
+                          'spatial_geometry_sha256', 'spatial_scale_factor'):
                 if extra in z.files:
                     t[extra] = z[extra]
             # Bimanual pass-through (additive): the optional co-timed left arm of the
@@ -231,12 +232,24 @@ def build_trace(config):
         with np.load(object_path, allow_pickle=False) as obj:
             object_frames = obj['src_frames']
             if (object_frames.ndim != 1 or object_frames.dtype.kind not in 'iu'
-                    or np.any(np.diff(object_frames) <= 0)):
+                    or np.any(object_frames[1:] <= object_frames[:-1])):
                 raise ValueError(f'{object_path}: invalid object source frames')
             _, target_rows, object_rows = np.intersect1d(
                 t['src_frames'], object_frames, return_indices=True)
             if not len(target_rows):
                 raise ValueError(f'{object_path}: object and retarget source frames do not overlap')
+            if 'source_video_sha256' in obj:
+                video = config.get('video')
+                if not video or sha256(video) != obj['source_video_sha256'].item():
+                    raise ValueError(f'{object_path}: independent object track source video mismatch')
+            if 'object_ids' in obj or 'source_object_poses_sha256' in obj:
+                expected_ids = t.get('object_ids')
+                if expected_ids is None and config['retarget'].get('object_id'):
+                    expected_ids = np.full(len(t['src_frames']), config['retarget']['object_id'])
+                if ('object_ids' not in obj or obj['object_ids'].shape != object_frames.shape
+                        or expected_ids is None or not np.array_equal(obj['object_ids'][object_rows],
+                                                                      expected_ids[target_rows])):
+                    raise ValueError(f'{object_path}: independent object track object ID mismatch')
             t['T_world_object'] = np.repeat(np.eye(4)[None], len(t['src_frames']), axis=0)
             t['T_world_object'][target_rows] = obj['T_world_object'][object_rows]
             t['object_visible'] = np.isin(t['src_frames'], object_frames)
@@ -267,18 +280,24 @@ def main():
         t["base_yaw_convention"] = np.array(config["base"]["yaw_convention"])
     cameras = config.get("source_cameras")
     if cameras:
-        poses, mask, metric = load_source_cameras(cameras, t["src_frames"], sha256(config["video"]))
+        poses, mask, metric = load_source_cameras(
+            cameras, t["src_frames"], sha256(config["video"]), spatial=t)
         t["head_reference_pose"], t["head_reference_valid"] = poses, mask
         # Only treat registered metric data as this package's world when that alignment is explicit.
         t["head_reference_world"] = np.array(metric and bool(config.get("source_cameras_in_r1_world", False)))
     if config.get("scene_scale"):
         provenance["spatial_normalization"] = prepare_scaled_assets(t, config["scene_scale"], out / "spatial_assets")
+    video = config.get('video')
+    video_digest = sha256(video) if video and Path(video).is_file() else None
+    if video_digest:
+        if 'source_video_sha256' in t and t['source_video_sha256'].item() != video_digest:
+            raise ValueError('Stage 0 source video differs from input trace')
+        t['source_video_sha256'] = np.array(video_digest)
     np.savez_compressed(out / 'stage0_trace.npz', **t)
     frames = t['src_frames']
-    video = config.get('video')
     manifest = {
         'source_video': video,
-        'source_video_sha256': sha256(video) if video and Path(video).is_file() else None,
+        'source_video_sha256': video_digest,
         'git_commit': git_commit(repo),
         'schema': 'stage0_trace_v1',
         'frame_mapping': {'first': int(frames[0]), 'last': int(frames[-1]), 'rows': int(len(frames)),

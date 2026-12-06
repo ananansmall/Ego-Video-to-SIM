@@ -9,6 +9,7 @@ results/large_range/*/aligned/
 
 /external
 /envs
+/.venv-release/
 /third_party/
 
 /inputs/frozen/ep4/file-003.mp4

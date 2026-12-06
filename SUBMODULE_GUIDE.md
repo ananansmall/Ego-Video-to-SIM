@@ -4,7 +4,8 @@
 
 ```
 Ego-Video-to-SIM/                          ← 主仓库
-├── combination/                            ← 子模块: 完整仿真管线
+├── combination/                            ← 父仓自带仿真管线
+├── Real2SimGripper/                        ← 实际收录的独立仓源码
 ├── ReplicateAnyScene/                      ← 子模块: 场景重建 (ananansmall/Ego-centric-Video-to-Simulation)
 ├── HaWoR/                                  ← 子模块: 手部重建 (ananansmall/HaWoR, forked from ThunderVVV/HaWoR)
 ├── pv_retargeting/                         ← PV 重定向
@@ -13,6 +14,8 @@ Ego-Video-to-SIM/                          ← 主仓库
 ├── SUBMODULE_GUIDE.md                      ← 本文档
 └── README.md
 ```
+
+父仓的 Real2SimGripper 源码随普通 Git 克隆下载。移动操作使用的仓内 RAS 及部署方法见[父仓发布说明](README.md#发布分支说明)。下文的子模块操作用于父仓顶层的 HaWoR 和 ReplicateAnyScene。
 
 ## 一、克隆仓库（含子模块）
 

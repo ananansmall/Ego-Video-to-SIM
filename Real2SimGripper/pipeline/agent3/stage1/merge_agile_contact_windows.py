@@ -269,7 +269,7 @@ def from_stage0(trace_path, template, metadata):
         for key in ('hand_observed', 'object_observed'):
             if base[key].dtype.kind != 'b' or base[key].shape != frames.shape:
                 raise ValueError(f'{key} must be a boolean mask on the source timeline')
-        for key in ('head_reference_world', 'spatial_geometry_sha256'):
+        for key in ('head_reference_world', 'spatial_geometry_sha256', 'spatial_scale_factor'):
             if key in src:
                 base[key] = src[key]
         base['base_reference_se2'] = src['base_se2'][rows]
