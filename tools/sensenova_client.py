@@ -133,6 +133,13 @@ class SenseNovaClient:
                     last = f"HTTP {r.status_code}: {r.text[:200]}"
                     if attempt + 1 < self.max_retries:
                         wait = min(2 ** attempt * 2, 30)
+                        if r.status_code == 429:
+                            # A 2+4+8 second retry window misses minute-based TPM resets.
+                            delay = r.headers.get("Retry-After", "")
+                            if delay.isdigit():
+                                wait = min(180, max(wait, int(delay)))
+                            elif "tpm exhausted" in r.text.lower():
+                                wait = 65
                         logger.warning("SenseNova HTTP %s; retrying in %ss (%s/%s)", r.status_code, wait, attempt + 1, self.max_retries)
                         time.sleep(wait)
                     continue

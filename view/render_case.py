@@ -729,6 +729,10 @@ def register_case(case_id: str, run_dir: Path, acceptance: dict[str, Any] | None
     if not path.is_file():
         raise FileNotFoundError(f"canonical view cases.json is missing: {path}")
     cases = json.loads(path.read_text(encoding="utf-8"))
+    if cases == []:
+        cases = {}
+    if not isinstance(cases, dict):
+        raise ValueError("cases.json must be an object keyed by case ID")
     key = next((k for k, value in cases.items()
                 if Path(value.get("run_dir", "")).resolve() == run_dir.resolve()), case_id)
     case = dict(cases.get(key, {}))
