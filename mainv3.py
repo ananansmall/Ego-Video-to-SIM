@@ -25,7 +25,7 @@ ReplicateAnyScene V2 — 完整自动化流水线
            输入: GLB+3D数据 → 输出: 对齐后的GLB
            原main.py未实现此阶段
 
-  Stage 5: 高级语义精修 (默认关闭，--enable_stage5 启用)
+  Stage 5: 默认 MobRT A03，--skip_stage5 跳过
     5.1: 细化 "supported by other objects" 关系 (VLM判断具体支撑物)
     5.2: 物体间支撑关系空间位置精修 (纯几何计算)
 
@@ -55,7 +55,7 @@ GLB 文件说明 (按启用的 Stage 决定文件名):
   --vlm_checkpoint    SenseNova VLM 模型 (默认 sensenova-6.8-flash)
   --enable_stage4     启用Stage 4视觉-空间对齐
   --enable_stage5     启用Stage 5高级语义精修 (5.1+5.2)
-  --stage5_method     Stage5.1关系推断方式: scene_graph(默认) | per_object
+  --stage5_method     默认 mobrt，旧 RAS 可选 scene_graph 或 per_object
   --enable_stage6     启用Stage 6材质感知物理标注
   --stage4_iterations Stage4 ICP迭代次数 (默认8)
   --stage4_temporal_radius Stage4时序邻域半径 (默认5)
@@ -2598,40 +2598,46 @@ def main(args):
     else:
         print("\n⏭️  Stage 4 已永久禁用 (不要使用; 详见 main() 里的禁用说明)", flush=True)
 
-    # ── Stage 5: 高级语义精修 (可选，默认关闭) ──
+    # ── Stage 5: 默认使用 MobRT A03 ──
     _stage5_time = 0
     refined_relations = dict(categories_and_relations)
     if args.enable_stage5:
         _t5 = time.time()
-        all_instances, refined_relations = run_stage5(
-            args.output_path, categories_and_relations, all_instances,
-            vggt_prediction_results, all_optimal_frame_ids,
-            wall_masks, vlm_checkpoint, stage1_json,
-            deduplicated_all_masks=deduplicated_all_masks,
-            stage5_method=getattr(args, 'stage5_method', 'scene_graph'),
-        )
-
-        # ── 重力可见化 + 退化桌面修复 (Stage 5 出口标准步骤, Stage4 开关不影响) ──
-        # 薄板桌面(桌腿未入画)合成桌腿并抬到 0.75m, 支撑物跟随; 加地板基准面。
-        # 此前最终 GLB 无地板几何, 场景像漂在白空间, 无重力参考。
-        # 注意: 必须在 if/else 两个分支之外 —— 修复后曾放在 else 分支, 导致
-        # 开 Stage 4 的运行全部跳过地板/桌腿 (实测 2chair-v04/3chair-v04)。
-        try:
-            from tools.ground_fix import add_ground_and_legs, verify_scene_ground
-            all_instances, _ground_report = add_ground_and_legs(
-                all_instances, refined_relations, verbose=True)
-            _gr = verify_scene_ground(all_instances, refined_relations, args.output_path)
-            print(f"   🔬 出口自检: 沉地 {_gr['n_below_floor']} 悬空 {_gr['n_floating']} "
-                  f"倒置 {_gr['n_inverted']}", flush=True)
-        except Exception as _e:
-            import traceback as _tb
-            print(f"⚠️ 地板/桌腿修复失败 (跳过, 不影响主流水线): {_e}", flush=True)
-            _tb.print_exc()
-
-        if args.enable_stage4:
-            save_final_glb(all_instances, args.output_path, "final_scene_stage4_5.glb")
+        if args.stage5_method == "mobrt":
+            from tools.stage5_a03 import run as run_a03
+            refined_relations = run_a03(
+                args.output_path, all_instances, deduplicated_all_masks,
+                vggt_prediction_results["colors"])
         else:
-            save_final_glb(all_instances, args.output_path, "final_scene_stage5.glb")
+            all_instances, refined_relations = run_stage5(
+                args.output_path, categories_and_relations, all_instances,
+                vggt_prediction_results, all_optimal_frame_ids,
+                wall_masks, vlm_checkpoint, stage1_json,
+                deduplicated_all_masks=deduplicated_all_masks,
+                stage5_method=getattr(args, 'stage5_method', 'scene_graph'),
+            )
+
+            # ── 重力可见化 + 退化桌面修复 (Stage 5 出口标准步骤, Stage4 开关不影响) ──
+            # 薄板桌面(桌腿未入画)合成桌腿并抬到 0.75m, 支撑物跟随; 加地板基准面。
+            # 此前最终 GLB 无地板几何, 场景像漂在白空间, 无重力参考。
+            # 注意: 必须在 if/else 两个分支之外 —— 修复后曾放在 else 分支, 导致
+            # 开 Stage 4 的运行全部跳过地板/桌腿 (实测 2chair-v04/3chair-v04)。
+            try:
+                from tools.ground_fix import add_ground_and_legs, verify_scene_ground
+                all_instances, _ground_report = add_ground_and_legs(
+                    all_instances, refined_relations, verbose=True)
+                _gr = verify_scene_ground(all_instances, refined_relations, args.output_path)
+                print(f"   🔬 出口自检: 沉地 {_gr['n_below_floor']} 悬空 {_gr['n_floating']} "
+                      f"倒置 {_gr['n_inverted']}", flush=True)
+            except Exception as _e:
+                import traceback as _tb
+                print(f"⚠️ 地板/桌腿修复失败 (跳过, 不影响主流水线): {_e}", flush=True)
+                _tb.print_exc()
+
+            if args.enable_stage4:
+                save_final_glb(all_instances, args.output_path, "final_scene_stage4_5.glb")
+            else:
+                save_final_glb(all_instances, args.output_path, "final_scene_stage5.glb")
         # 记录Stage5位姿变化
         pose_history = _record_pose_stage(all_instances, refined_relations, "stage5", pose_history)
         _stage5_time = time.time() - _t5
@@ -2666,7 +2672,7 @@ def main(args):
         # 兜底: 缺失类别从历史运行导入 (先验缩放+支撑面吸附, 需 --scene_json
         # 期望表), 倒置实例替换成历史好资产 (无需期望表, 任何视频都生效)。
         # 此前是手动跑工具 —— 这里在出口自动触发; --no_asset_reuse 可关闭。
-        if not getattr(args, 'no_asset_reuse', False):
+        if args.stage5_method != 'mobrt' and not getattr(args, 'no_asset_reuse', False):
             print("\n  ── 出口自动资产复用 (缺失导入 + 退化替换) ──", flush=True)
             try:
                 from tools.asset_reuse import import_missing as _ar_import
@@ -2691,7 +2697,7 @@ def main(args):
         # T7 归因: M2 位置误差占 35-50%。此步在锚定帧上做限幅平移搜索
         # (z 硬限幅 ±5cm, 支撑子树整体移动, 新增穿模整组拒绝), 只在 IoU
         # 提升时接受; 与 M2 指标同渲染器同口径。--no_silhouette_align 关闭。
-        if not getattr(args, 'no_silhouette_align', False):
+        if args.stage5_method != 'mobrt' and not getattr(args, 'no_silhouette_align', False):
             print("\n  ── 出口剪影对齐 (限幅平移, IoU 只升不降) ──", flush=True)
             try:
                 import pickle as _sa_pk
@@ -2715,7 +2721,7 @@ def main(args):
                 print(f"⚠️ 剪影对齐失败 (跳过, 不影响主产物): {_e}", flush=True)
 
         # Stage5 内置物理仿真验证 (可选, 实验性功能)
-        if args.enable_physics_validation:
+        if args.enable_physics_validation and args.stage5_method != 'mobrt':
             print("\n  ── Stage 5.3 物理仿真验证 (SAPIEN) ──", flush=True)
             print("  ⚠️ 物理仿真是实验性功能，可能产生不合理结果", flush=True)
             from tools.physics_validator import PhysicsValidator
@@ -2748,7 +2754,7 @@ def main(args):
                 _json.dump(physics_report, f, indent=2, ensure_ascii=False)
             print(f"  💾 物理验证报告: {report_path}", flush=True)
     else:
-        print("\n⏭️  Stage 5 高级精修已跳过 (使用 --enable_stage5 启用)", flush=True)
+        print("\n⏭️  Stage 5 已按 --skip_stage5 跳过", flush=True)
 
     # ── Stage 6: 材质感知的物理参数标注 (可选，默认关闭) ──
     _stage6_time = 0
@@ -2808,7 +2814,7 @@ def main(args):
     # 覆盖 asset_reuse 直接写的 final_relations.json)
     try:
         _ar_rep = os.path.join(args.output_path, "asset_reuse_report.json")
-        if os.path.isfile(_ar_rep):
+        if args.stage5_method != "mobrt" and os.path.isfile(_ar_rep):
             for _it in json.load(open(_ar_rep)).get("imported", []):
                 if _it.get("instance_name") and _it.get("relation"):
                     refined_relations[_it["instance_name"]] = _it["relation"]
@@ -2928,11 +2934,14 @@ if __name__ == "__main__":
                              "用, 见 main() 里的禁用说明")
     parser.add_argument("--disable_stage4", action="store_true",
                         help="[无效, 保留兼容] Stage 4 已永久禁用, 无需再关")
-    parser.add_argument("--enable_stage5", action="store_true",
-                        help="启用Stage 5语义感知场景精修 (默认关闭)")
-    parser.add_argument("--stage5_method", type=str, default="scene_graph",
-                        choices=["scene_graph", "per_object"],
-                        help="Stage5.1关系推断方式: scene_graph(SimRecon风格,默认) | per_object(逐物体推断)")
+    stage5 = parser.add_mutually_exclusive_group()
+    stage5.add_argument("--enable_stage5", action="store_true", default=True,
+                        help="启用 Stage 5（默认开启）")
+    stage5.add_argument("--skip_stage5", dest="enable_stage5", action="store_false",
+                        help="仅保留 Stage 3 基础场景，跳过位置求解")
+    parser.add_argument("--stage5_method", default="mobrt",
+                        choices=["mobrt", "scene_graph", "per_object"],
+                        help="默认 MobRT A03，旧 RAS 选 scene_graph 或 per_object")
     parser.add_argument("--stage4_iterations", type=int, default=8,
                         help="Stage4 ICP迭代次数 (默认8)")
     parser.add_argument("--stage4_temporal_radius", type=int, default=5,
@@ -2967,8 +2976,10 @@ if __name__ == "__main__":
     parser.add_argument("--enable_mobrt", action="store_true",
                         help="Validate the Stage 5 GLB with the optional MobRT simulation backend")
     args = parser.parse_args()
+    if args.enable_stage5 and args.stage5_method == "mobrt" and args.enable_physics_validation:
+        parser.error("Use --enable_mobrt for SAPIEN or select --stage5_method scene_graph for legacy physics validation")
     if args.enable_mobrt and not (args.input_video and args.enable_stage5):
-        parser.error("--enable_mobrt requires --input_video and --enable_stage5")
+        parser.error("--enable_mobrt requires video input and cannot be combined with --skip_stage5")
 
     # ══════════════════════════════════════════════════════════════════════
     # Stage 4 (ICP 视觉-空间对齐) —— 永久禁用, 不要使用

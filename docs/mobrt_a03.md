@@ -1,5 +1,13 @@
-# Stage 3 到 MobRT A03
-这是独立的 Stage 5 布局入口。mainv3 的 --enable_mobrt 仍依赖旧的 --enable_stage5。走本路径时省略这两个参数，使用同一场景的 final_scene_basic.glb。
+# mainv3 默认使用 MobRT A03
+
+直接运行 mainv3.py 时，Stage 3 导出 final_scene_basic.glb，Stage 5 用 SenseNova 6.8 Flash 对带实例标注的帧请求两份关系映射，再运行 MobRT A03。设置 MOBRT_ROOT 指向 MobRT 仓库，必要时用 SCENE_PYTHON 指定几何求解环境。默认结果为 final_scene_stage5.glb 和 relations_scene_graph.json。每次在输出目录的 a03-* 子目录保留证据。关系冲突或缺失时中止，不回退到 RAS。
+
+- --skip_stage5 只运行到基础实体。
+- --stage5_method scene_graph 或 per_object 选择旧 RAS。
+- --enable_mobrt 在视频模式下额外运行原有 SAPIEN 验证。旧的 --enable_physics_validation 仅用于 RAS。
+- A03 不再执行 RAS 的资产替换和出口剪影二次调整。
+
+## 用缓存关系单独复现求解
 
 在包含 torch、trimesh、omegaconf 和 MobRT 几何依赖的环境中执行以下命令。
 ```sh
