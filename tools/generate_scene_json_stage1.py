@@ -216,13 +216,16 @@ def _parse_batch_detect(raw, n):
     """
     if not raw:
         return None
-    js = _extract_json_from_text(raw)
-    if js is None:
+    try:
+        js = json.loads(_extract_json_from_text(raw) or "")
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(js, dict):
         return None
     out = []
     for i in range(n):
         v = js.get(str(i))
-        if isinstance(v, dict) and "objects" in v:
+        if isinstance(v, dict) and isinstance(v.get("objects"), list):
             out.append(json.dumps(v, ensure_ascii=False))
         elif isinstance(v, list):
             out.append(json.dumps({"objects": v}, ensure_ascii=False))
