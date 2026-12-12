@@ -207,6 +207,20 @@ USE_API_VLM = True  # all generative VLM calls use the fixed SenseNova endpoint
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _frame_points(results):
+    # VGGT returns either T,H,W,3 or a singleton batch of such sequences.
+    points = results['world_points']
+    conf = results['world_points_conf']
+    if points.ndim == 5 and points.shape[0] == 1:
+        points = points[0]
+    if points.ndim != 4 or points.shape[-1] != 3:
+        raise ValueError(f'Unexpected point sequence: {points.shape}')
+    shape = tuple(points.shape[:-1])
+    if tuple(conf.shape) not in (shape, (1,) + shape, shape + (1,), (1,) + shape + (1,)):
+        raise ValueError(f'Confidence dimensions {conf.shape} do not match {shape}')
+    return points, conf.reshape(shape)
+
+
 def _parse_batch_detect(raw, n):
     """把批量检测的 VLM 输出拆成逐帧的 JSON 字符串列表。
 
@@ -1367,8 +1381,7 @@ def build_object_instances(all_detections, vggt_results, total_video_frames=0,
     print(f"🎯 Step 4: 射线投射 → 将VLM像素位置映射到3D空间", flush=True)
     print(f"{'='*70}\n", flush=True)
 
-    world_points = vggt_results['world_points'][0]
-    world_points_conf = vggt_results['world_points_conf'][0]
+    world_points, world_points_conf = _frame_points(vggt_results)
     extrinsics = vggt_results['extrinsics']
     intrinsic = vggt_results['intrinsic']
 
@@ -1802,8 +1815,7 @@ def supplementary_detect_from_pointcloud(vggt_results, unique_objects,
     print(f"🔎 Step 5.5: 点云补充检测 — 发现遗漏的远端大物体", flush=True)
     print(f"{'='*70}\n", flush=True)
 
-    world_points = vggt_results['world_points'][0]
-    world_points_conf = vggt_results['world_points_conf'][0]
+    world_points, world_points_conf = _frame_points(vggt_results)
     T, H, W = world_points.shape[:3]
     _need_map = bool(total_video_frames and total_video_frames > T > 1)
     if _need_map:
@@ -2553,6 +2565,7 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
     else:
         print(f"\n   ✅ 所有物体已由SAM预判断，无需VLM推理", flush=True)
 
+    invalid_relation_frames = []
     all_votes = defaultdict(lambda: defaultdict(int))
     num_frames_to_query = len(frame_paths_with_indices)
 
@@ -2614,7 +2627,13 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
                 else:
                     print(f"❌ 无法从list格式中提取关系 ({elapsed:.1f}s)", flush=True)
 
-        except (SenseNovaAPIError, ValueError) as e:
+        except SenseNovaAPIError as e:
+            raise RuntimeError(f"Stage1 relation request failed for frame {vid_idx}: {e}") from e
+        except ValueError as e:
+            invalid_relation_frames.append(vid_idx)
+            print(f"Skipping invalid relation vote for frame {vid_idx}: {e}", flush=True)
+            continue
+        except TypeError as e:
             raise RuntimeError(f"Stage1 relation SenseNova/schema failure for frame {vid_idx}: {e}") from e
         except Exception as e:
             print(f"❌ 错误: {e}", flush=True)
@@ -2640,6 +2659,8 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
             vote_info = dict(all_votes[std_name])
             print(f"   📋 {std_name}: {best_rel} (VLM投票: {vote_info})", flush=True)
         else:
+            if invalid_relation_frames:
+                raise RuntimeError(f"No valid vote for {std_name} after rejecting frames {invalid_relation_frames}")
             final_objects[std_name] = "supported by other objects"
             print(f"   ⚠️  {std_name}: supported by other objects (无SAM判断也无VLM投票，兜底默认)", flush=True)
 
@@ -2835,8 +2856,7 @@ def main():
         print(f"✅ VGGT重建完成: {len(extrinsics)} 帧\n", flush=True)
 
         # Step 1: SimRecon采样
-        world_points = vggt_results['world_points'][0]
-        world_points_conf = vggt_results['world_points_conf'][0]
+        world_points, world_points_conf = _frame_points(vggt_results)
 
         keyframe_indices = extract_frames_by_vggt_sampling(
             extrinsics, world_points, world_points_conf, max_frames=args.max_frames
