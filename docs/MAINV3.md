@@ -4,6 +4,17 @@
 
 ## 环境和输入
 
+从干净目录部署时，先检查以下相对路径。隔离副本也需要保持相同布局。仅复制 Git 跟踪文件会缺少外部依赖。
+
+```bash
+test -f ../VGGT4D/vggt4d/models/vggt4d.py
+test -d ../vggt-omega
+test -f sam-3d-objects/notebook/inference.py
+test -d models/SAM3D/checkpoints
+```
+
+src/vggt4d_predict.py 在启动时就导入 vggt4d。即使选 vggt_omega，也要先能导入 VGGT4D。运行环境以实际推理目录的 --help 检查为准。该检查不会验证模型权重、联网认证、渲染或 GPU 容量。
+
 在已配置权重的 Linux 服务器，从 RAS 根目录执行。先阅读 [环境说明](ENVIRONMENT.md)。使用 ReplicateAnyScene 环境的 Python 3.11，确认 GPU、VGGT-Omega、SAM3 和 SAM3D 权重可读。在线语义阶段使用 SenseNova 6.8 Flash，从环境或现有凭证配置读取认证。仅处理获准发送到该服务的视频帧。不要把密钥写进命令记录或版本库。
 
 ```bash
@@ -29,7 +40,7 @@ python mainv3.py --input_video "$SOURCE_VIDEO" --output_path "$CASE_RUN" \
 |---|---|---|
 | 1 语义 | run_stage1 按视频抽帧，核对类别与关系。用 --max_frames_stage1 控制帧数 | 文件名常与画面不符。确认目标、同类数量、支撑体。手保留为遮挡信息。类别命中不等于实例召回 |
 | 2 重建 | run_stage2 配合 --vggt_model vggt_omega，检查 point_cloud.ply、相机和分割。可加 --stage2_geocalib_crosscheck | 平面法向需定号。桌面可参考方向，地板高度需另验。GeoCalib 只做独立对照，失败不覆盖主变换。深度分位数与 SAM 分割概率分开记录 |
-| 3 建模 | run_stage3 生成资产，留存初始 GLB、实例变换、首帧掩膜和源帧映射 | 建模可用清晰帧，动态物体放回首次可判定位置。比较原机位投影、点云距离、尺度与颜色。避免把手持帧当起点 |
+| 3 建模 | run_stage3 生成资产，留存当前入口的 final_scene_basic.glb（旧批次可见 final_scene_stage3.glb）、实例变换、首帧掩膜和源帧映射 | 建模可用清晰帧，动态物体放回首次可判定位置。比较原机位投影、点云距离、尺度与颜色。避免把手持帧当起点 |
 | 4 旧优化 | 两个 Stage 4 开关仅为兼容保留 | 当前禁用，不能列为已运行 |
 | 5 关系 | --enable_stage5 --stage5_method scene_graph，检查 relations_scene_graph.json 和 final_scene_stage5.glb | 默认关闭。RAS 求解支撑与碰撞。核对父节点、循环、初始穿模及调整前后首帧投影。出现回退应保留初始版本另验，当前未实现自动回滚 |
 | 6 材质及验证 | --enable_stage6 用于可选材质标注，--enable_physics_validation 受入口条件限制 | 与 MobRT 回放分开记录。检查日志是否实际调用 |
