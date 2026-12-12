@@ -105,6 +105,11 @@ def refresh():
     if not template.exists():
         shutil.copy2(comparison/'artifacts/html-review/index.html', template)
     html = template.read_text()
+    current_panel = VIEW/'current/panel.html'
+    if current_panel.is_file():
+        heading = '<h1>案例浏览 · RAS × MobRT</h1>'
+        html = html.replace(heading, heading + current_panel.read_text(), 1)
+        html = html.replace('案例浏览 · RAS × MobRT · 2026-12-11','案例浏览 · RAS × MobRT · 2026-12-12')
     html = html.replace('q.get("mode") || "replay"', 'q.get("mode") || "stage2"').replace('q.get("scene") || "omega_3chair"', 'q.get("scene") || "grip_001_C1"')
     html = html.replace('</style>', '''#view>.viewIntro{order:0!important}.anchorCloud a{display:block;overflow:hidden}.anchorCloud figcaption{font-weight:700;font-size:16px}
     .chooser{padding:14px 16px;background:white;border:1px solid #cfdae5;border-radius:12px;margin-bottom:12px}
@@ -341,6 +346,9 @@ render=function(k,mode){
         used.update(m[k] for c in manifest.values() for m in c.get('stage2_methods', []) for k in ['render_gif', 'render_png','render_mp4'] if m.get(k))
         if ab:
             used.add(ab)
+        if current_panel.is_file():
+            used.update(str(p.relative_to(VIEW)) for p in current_panel.parent.glob('*.mp4'))
+            used.update(['current/panel.html', 'stage2-15.mp4'])
         for path in sorted(used):
             z.write(VIEW/path, path)
     print('canonical viewer:', VIEW/'index.html', 'cases:', len(manifest), 'zip bytes:', out.stat().st_size)

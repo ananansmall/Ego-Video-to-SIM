@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+import os,sys,importlib,types,json,time,hashlib
+from pathlib import Path
+import numpy as np
+import trimesh
+import torch
+from omegaconf import DictConfig
+
+import argparse
+parser=argparse.ArgumentParser(description="Run isolated MobRT A03 on RAS Stage 3 Y-up GLB")
+parser.add_argument("glb",type=Path)
+parser.add_argument("out",type=Path)
+parser.add_argument("votes",type=Path,nargs="+")
+parser.add_argument("--mobrt",type=Path,required=True)
+args=parser.parse_args()
+INPUT=args.glb.resolve()
+OUT=args.out.resolve()
+OUT.mkdir(parents=True,exist_ok=True)
+os.environ["CUDA_VISIBLE_DEVICES"]=""
+MOBRT=args.mobrt.resolve()/"src"
+sys.path.insert(0,str(MOBRT))
+
+def pkg(name,rel):
+ m=types.ModuleType(name);m.__path__=[str(MOBRT/rel)];m.__package__=name;sys.modules[name]=m;return m
+for name,rel in [
+ ("mobrt","mobrt"),("mobrt.pipelines","mobrt/pipelines"),
+ ("mobrt.pipelines.scene_synthesis","mobrt/pipelines/scene_synthesis"),
+ ("mobrt.pipelines.scene_synthesis.reconstruct","mobrt/pipelines/scene_synthesis/reconstruct"),
+ ("mobrt.pipelines.scene_synthesis.reconstruct.reconstruct_scene","mobrt/pipelines/scene_synthesis/reconstruct/reconstruct_scene"),
+ ("mobrt.pipelines.scene_synthesis.reconstruct.acquire_assets","mobrt/pipelines/scene_synthesis/reconstruct/acquire_assets"),
+ ("mobrt.pipelines.scene_synthesis.scenario","mobrt/pipelines/scene_synthesis/scenario"),
+ ("mobrt.pipelines.scene_synthesis.scenario.common","mobrt/pipelines/scene_synthesis/scenario/common")]:
+ pkg(name,rel)
+yrdf=types.ModuleType("yourdfpy");yrdf.URDF=type("URDF",(),{});sys.modules["yourdfpy"]=yrdf
+lc=types.ModuleType("langchain_core");lc.__path__=[];sys.modules["langchain_core"]=lc
+lm=types.ModuleType("langchain_core.language_models");lm.__path__=[];sys.modules["langchain_core.language_models"]=lm
+chat=types.ModuleType("langchain_core.language_models.chat_models");chat.BaseChatModel=type("BaseChatModel",(),{});sys.modules[chat.__name__]=chat
+scenario=sys.modules["mobrt.pipelines.scene_synthesis.scenario"]
+resource_mod=importlib.import_module("mobrt.pipelines.scene_synthesis.scenario.common.resource")
+object_mod=importlib.import_module("mobrt.pipelines.scene_synthesis.scenario.common.object")
+scenario.AssetResource=resource_mod.AssetResource
+scenario.Pose=object_mod.Pose
+scenario.SceneObject=object_mod.SceneObject
+scenario.RoomLayoutContext=type("RoomLayoutContext",(),{})
+canonical=types.ModuleType("mobrt.pipelines.scene_synthesis.reconstruct.reconstruct_scene.canonical_orientation")
+canonical.canonicalize_with_vlm=lambda *args,**kwargs:None
+sys.modules[canonical.__name__]=canonical
+layout_mod=importlib.import_module("mobrt.pipelines.scene_synthesis.reconstruct.reconstruct_scene.layout_reconstructor")
+sdf_mod=importlib.import_module("mobrt.pipelines.scene_synthesis.reconstruct.reconstruct_scene.sdf_geometry")
+Pose,SceneObject=object_mod.Pose,object_mod.SceneObject
+LayoutReconstructor=layout_mod.LayoutReconstructor
+SDFGeometry=sdf_mod.SDFGeometry
+ensure_watertight_components=sdf_mod.ensure_watertight_components
+
+class MemoryResource:
+ def __init__(self,mesh): self.mesh=mesh
+ def load_scene(self,base_frame="resource",use_collision_geometry=False,configuration=None):
+  s=trimesh.Scene();s.add_geometry(self.mesh.copy(),node_name=base_frame+"_mesh");return s
+
+def sha(p):
+ h=hashlib.sha256()
+ with open(p,"rb") as f:
+  for b in iter(lambda:f.read(1048576),b""):h.update(b)
+ return h.hexdigest()
+def mat_pose(p):
+ import transforms3d as t3d
+ T=np.eye(4);T[:3,:3]=t3d.quaternions.quat2mat(p.quaternion);T[:3,3]=p.position;return T
+def world_mesh(obj): return obj.as_world_scene(use_collision_geometry=False).to_geometry()
+def bounds(m): return {"bounds_min":np.asarray(m.bounds[0]).tolist(),"bounds_max":np.asarray(m.bounds[1]).tolist(),"center":np.asarray(m.bounds.mean(axis=0)).tolist()}
+def coverage(c,p):
+ cmin,cmax=np.asarray(c[0]),np.asarray(c[1]);pmin,pmax=np.asarray(p[0]),np.asarray(p[1])
+ ov=np.maximum(0.,np.minimum(cmax[:2],pmax[:2])-np.maximum(cmin[:2],pmin[:2]))
+ area=float(np.prod(np.maximum(0.,cmax[:2]-cmin[:2])))
+ return {"xy_overlap_area":float(ov.prod()),"child_xy_coverage_ratio":float(ov.prod()/area) if area>0 else None}
+def save_glb(objs,path):
+ s=trimesh.Scene()
+ A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1]],float)
+ lines=[]
+ for v in np.arange(-5,5.01,.5):
+  lines.append(trimesh.load_path(np.array([[v,-5,0],[v,5,0]])))
+  lines.append(trimesh.load_path(np.array([[-5,v,0],[5,v,0]])))
+ s.add_geometry(trimesh.util.concatenate(lines),node_name="grid_z0")
+ for uid,obj in objs.items():
+  m=obj.resource.mesh.copy();m.apply_transform(mat_pose(obj.pose));s.add_geometry(m,node_name=uid)
+ s.apply_transform(A);s.export(str(path))
+def main():
+ if not INPUT.is_file(): raise FileNotFoundError(INPUT)
+ np.random.seed(42);torch.manual_seed(42);t0=time.perf_counter()
+ src=trimesh.load(str(INPUT),force="scene")
+ node_names=sorted(n for n in src.graph.nodes_geometry if n!="grid_z0")
+ expected=set(node_names)
+ votes=[]
+ for path in args.votes:
+  raw=path.read_text().strip()
+  if raw.startswith("```json") and raw.endswith("```"):raw=raw[7:-3]
+  vote=json.loads(raw)
+  if set(vote)!=expected:raise ValueError("GLB / parent ID mismatch")
+  for k,p in vote.items():
+   if p!="floor" and (p not in expected or vote[p]!="floor"):
+    raise ValueError(f"Unsupported nested or missing support {k} -> {p}")
+  votes.append(vote)
+ if len(set(p.resolve() for p in args.votes))<2 or any(v!=votes[0] for v in votes):
+  raise ValueError("Need two agreeing parent maps")
+ rels={k:{"relation":"supported by","parent":p} for k,p in votes[0].items()}
+ if all(p=="floor" for p in votes[0].values()):raise ValueError("No object support edges")
+ A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1]],float)
+ Ainv=np.linalg.inv(A)
+ objs={};initial={};input_node_transforms={}
+ for uid in node_names:
+  trans,gname=src.graph.get(uid)
+  m=src.geometry[gname].copy()
+  m.apply_transform(trans)
+  m.apply_transform(Ainv)
+  c=np.asarray(m.bounds.mean(axis=0),float)
+  local=m.copy();local.vertices=np.asarray(local.vertices,dtype=np.float64)-c
+  objs[uid]=SceneObject(uid=uid,task_role="target" if votes[0][uid]!="floor" else "support",
+       resource=MemoryResource(local),pose=Pose(c,np.array([1.,0.,0.,0.])),scale=1.0)
+  initial[uid]=world_mesh(objs[uid])
+  input_node_transforms[uid]=trans.tolist()
+ initial_bounds={u:bounds(m) for u,m in initial.items()}
+ layout=LayoutReconstructor(DictConfig({"max_workers":1,"pitch_m":0.008,"seed":42}),vlm=None)
+ floor_ids=[i for i in node_names if rels[i]['parent']=='floor']
+ floor_snap={}
+ for uid in floor_ids:
+  delta=layout._snap_to_surface(world_mesh(objs[uid]),np.zeros(3),np.array([0.,0.,1.]))
+  objs[uid].pose.position+=delta
+  floor_snap[uid]=np.asarray(delta).tolist()
+ parents={k:v["parent"] for k,v in rels.items() if k not in floor_ids}
+ supporters={u:objs[u] for u in set(parents.values())}
+
+
+
+
+
+
+
+
+
+
+
+
+
+ manipulands={u:objs[u] for u in parents}
+ parent_relative={u:supporters[p].pose.inv()*manipulands[u].pose for u,p in parents.items()}
+ sdf_start=time.perf_counter();sdfs={};collision={}
+ for uid in sorted(set(supporters)|set(parents)):
+  visual=objs[uid].resource.mesh
+  watertight=ensure_watertight_components(visual.copy())
+  collision[uid]={"input_faces":int(len(visual.faces)),"input_watertight":bool(visual.is_watertight),
+                  "collision_faces":int(len(watertight.faces)),"collision_watertight":bool(watertight.is_watertight),
+                  "changed_topology":bool(len(watertight.faces)!=len(visual.faces) or not visual.is_watertight)}
+  sdfs[uid]=SDFGeometry(watertight,pitch_m=0.008)
+ sdf_elapsed=time.perf_counter()-sdf_start
+ solve_start=time.perf_counter()
+ layout._settle_manipulands(manipulands,supporters,sdfs,parents,parent_relative,optimize_steps=1000,anchor_weight=0.2,penetration_weight=100.0)
+ solve_elapsed=time.perf_counter()-solve_start
+ out_world={u:world_mesh(o) for u,o in objs.items()}
+ metrics={}
+ for uid,m in out_world.items():
+  parent=parents.get(uid)
+  if parent:
+   pb=out_world[parent].bounds
+   row={"parent":parent,"input":initial_bounds[uid],"output":bounds(m),
+        "displacement":float(np.linalg.norm(np.asarray(bounds(m)["center"])-np.asarray(initial_bounds[uid]["center"]))),
+        "support_gap_aabb":float(m.bounds[0,2]-pb[1,2]),**coverage(m.bounds,pb)}
+   sample=np.asarray(m.vertices)[::max(1,len(m.vertices)//10000)]
+   sdf=sdfs[parent].signed_distance(sample-objs[parent].pose.position)
+   row.update({"collision_sdf_sample_count":int(len(sdf)),"collision_sdf_inside_ratio":float(np.mean(sdf < -0.005)),
+               "collision_sdf_max_penetration":float(max(0.,-float(np.min(sdf))))})
+  else:
+   row={"parent":rels[uid]["parent"],"input":initial_bounds[uid],"output":bounds(m),
+        "displacement":float(np.linalg.norm(np.asarray(bounds(m)["center"])-np.asarray(initial_bounds[uid]["center"]))),
+        "support_gap_aabb":float(m.bounds[0,2]),"xy_overlap_area":None,"child_xy_coverage_ratio":None}
+  before=np.asarray(initial_bounds[uid]["center"]);after=np.asarray(bounds(m)["center"])
+  row["input_center_to_output_center_delta"]= (after-before).tolist()
+  metrics[uid]=row
+ transforms={}
+ for uid,obj in objs.items():
+  transforms[uid]={"input_node_transform_yup":input_node_transforms[uid],"input_pose_zup":mat_pose(Pose(np.asarray(initial_bounds[uid]["center"]),np.array([1.,0,0,0]))).tolist(),
+                   "output_pose_zup":mat_pose(obj.pose).tolist(),"output_bounds_zup":np.asarray(out_world[uid].bounds).tolist()}
+ path=OUT/"final_scene_mobrt_a03.glb";save_glb(objs,path)
+ savej=lambda p,x:Path(p).write_text(json.dumps(x,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+ savej(OUT/"relations.json",{"status":"instance_level_relation_set_for_native_mobrt_a03","relations":rels})
+ savej(OUT/"transforms_before_after.json",transforms)
+ mdata={"status":"success","solver":"MobRT LayoutReconstructor._snap_to_surface + _settle_manipulands (existing native helper)","method":"direct A03 layout resolution; not A04/SAPIEN physics",
+  "input_glb":str(INPUT),"input_sha256":sha(INPUT),"input_nodes":node_names,"input_node_transforms_world":input_node_transforms,
+  "input_yup_to_zup_applied_once":Ainv.tolist(),"output_glb":str(path),"output_sha256":sha(path),
+  "output_node_count":len(objs),"relation_graph":rels,"solver_config":{"pitch":0.008,"max_evaluations":1000,"anchor_weight":0.2,"penetration_weight":100.0,"seed":42},
+  "floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
+  "solve_seconds":solve_elapsed,"total_elapsed_seconds":time.perf_counter()-t0,
+  "objects":metrics,"transforms_before_after_path":str(OUT/"transforms_before_after.json"),
+  "source":[sha(v) for v in args.votes],
+  "complete_votes":len(votes),
+  "units":"same numeric RAS/MobRT scene coordinates as the Stage3 basic GLB; no new global transform"}
+ savej(OUT/"metrics.json",mdata)
+ print(json.dumps({"status":"success","objects":len(objs),"sdf_seconds":sdf_elapsed,"solve_seconds":solve_elapsed,"output":str(path),"sha256":sha(path)},ensure_ascii=False),flush=True)
+if __name__=="__main__":main()
