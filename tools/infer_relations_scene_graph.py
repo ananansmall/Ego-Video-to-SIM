@@ -20,13 +20,13 @@ Stage 5.1 替代方案: 使用 SimRecon 场景图推断方式获取物体间关�
   # 独立调用
   python tools/infer_relations_scene_graph.py \
       --scene_dir output_v2/232_vggt \
-      --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+      --vlm_checkpoint sensenova-6.8-flash
 
   # 指定 ID 标注图
   python tools/infer_relations_scene_graph.py \
       --scene_dir output_v2/232_vggt \
       --id_scene_path output_v2/232_vggt/id_scene.png \
-      --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+      --vlm_checkpoint sensenova-6.8-flash
 """
 
 import os
@@ -277,12 +277,26 @@ Now output the complete JSON with all {num_query} objects.
 '''
 
     caller = "stage5_scene_graph"
-    # Qwen3.5-VL processor 对字符串只按 URL/base64 解析, 不认本地文件路径, 需先转 PIL Image
+    # SenseNova API receives the existing scene frame as an image attachment
     image = Image.open(image_path).convert("RGB")
     # prompt 已要求"只输出 JSON、不写推理"。全场景 (25 物体≈1800 token) 用 4096
     # 规避截断; 按实例裁剪后仅数条记录, 256 足够且生成时间随 token 数线性下降。
     max_new_tokens = 4096 if num_query > 4 else 256
     return vlm_inference(image, model, processor, prompt, max_new_tokens=max_new_tokens, caller=caller)
+
+
+def _require_scene_graph_output(raw_output: str, caller: str,
+                                expected_instances=None) -> Dict[str, Any]:
+    parsed = parse_scene_graph_output(raw_output)
+    objects = parsed.get("objects") if isinstance(parsed, dict) else None
+    if not isinstance(objects, list) or not objects or parsed.get("parse_error"):
+        raise ValueError(f"{caller}: SenseNova response did not match the existing scene-graph JSON schema")
+    if expected_instances is not None:
+        found = {str(obj.get("instance", "")) for obj in objects if isinstance(obj, dict)}
+        missing = set(expected_instances) - found
+        if missing:
+            raise ValueError(f"{caller}: SenseNova response omitted queried instances {sorted(missing)}")
+    return parsed
 
 
 def parse_scene_graph_output(output_text: str) -> Dict[str, Any]:
@@ -582,21 +596,10 @@ def infer_relations_scene_graph(
         model, processor = preloaded_vlm
         print(f"   🤖 使用预加载VLM", flush=True)
     else:
-        try:
-            from transformers import AutoModelForVision2Seq, AutoProcessor
-        except ImportError:
-            try:
-                from transformers import AutoModelForImageTextToText as AutoModelForVision2Seq, AutoProcessor
-            except ImportError:
-                print("   ❌ 无法导入transformers，跳过场景图推断", flush=True)
-                return dict(categories_and_relations), None
-
-        print(f"   🤖 加载VLM: {vlm_checkpoint}", flush=True)
-        model = AutoModelForVision2Seq.from_pretrained(
-            vlm_checkpoint, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True
-        )
-        model.eval()
-        processor = AutoProcessor.from_pretrained(vlm_checkpoint, trust_remote_code=True)
+        from tools.sensenova_client import get_sensenova_client, validate_model
+        model = get_sensenova_client(validate_model(vlm_checkpoint))
+        processor = None
+        print(f"   ☁️ SenseNova VLM: {model.model}", flush=True)
 
     # 选一帧能显示最多物体的帧做预览
     if keyframe_visibility:
@@ -616,7 +619,7 @@ def infer_relations_scene_graph(
         cv2.imwrite(preview_path, cv2.cvtColor(labeled_image, cv2.COLOR_RGB2BGR))
 
         raw_output = infer_relations_from_labeled_image(model, processor, preview_path, instance_names)
-        parsed = parse_scene_graph_output(raw_output)
+        parsed = _require_scene_graph_output(raw_output, "Stage5.1 preview", instance_names)
         for obj in parsed.get("objects", []):
             inst = obj.get("instance", "")
             if not inst or inst not in instance_names:
@@ -719,7 +722,7 @@ def infer_relations_scene_graph(
         raw_out = infer_relations_from_labeled_image(
             model, processor, labeled_path, instance_names,
             query_instances=query_instances)
-        parsed = parse_scene_graph_output(raw_out)
+        parsed = _require_scene_graph_output(raw_out, "Stage5.1 instance vote", query_instances)
         for obj in parsed.get("objects", []):
             inst = obj.get("instance", "")
             if inst not in query_instances:
@@ -973,8 +976,8 @@ def main():
     )
     parser.add_argument("--scene_dir", type=str, required=True,
                         help="场景输出目录")
-    parser.add_argument("--vlm_checkpoint", type=str, required=True,
-                        help="VLM模型路径")
+    parser.add_argument("--vlm_checkpoint", type=str, default=None,
+                        help="固定 SenseNova VLM 模型 (默认 sensenova-6.8-flash)")
     parser.add_argument("--id_scene_path", type=str, default=None,
                         help="已有的ID标注图路径 (默认自动创建)")
     parser.add_argument("--output_dir", type=str, default=None,
@@ -1008,6 +1011,8 @@ def main():
 
     print(f"📋 原始关系: {json.dumps(categories_and_relations, ensure_ascii=False)}", flush=True)
 
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
+    args.vlm_checkpoint = validate_model(args.vlm_checkpoint or DEFAULT_MODEL)
     refined, _ = infer_relations_scene_graph(
         scene_dir=args.scene_dir,
         vlm_checkpoint=args.vlm_checkpoint,

@@ -116,7 +116,7 @@ def estimate_extent(world_points, entries):
 
 
 def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
-                          report_path=None):
+                          report_path=None, instance_masks=None):
     """对内存中的 all_instances 做点云尺寸校准 (供 mainv3 管线与独立脚本共用)。
 
     参数:
@@ -153,20 +153,26 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
             mesh, T = c["original_mesh"], np.asarray(c["T"], dtype=np.float64)
             opt_f = opt_frames[ii] if ii < len(opt_frames) else None
             # 在 pre-dedup 片段中找 optimal frame 上 mask 最大的那个
-            best_idx, best_area = None, -1
-            for idx, es in enumerate(pre_cat):
+            best_idx, best_area, best_masks = None, -1, None
+            if instance_masks is None:
+                candidates = enumerate(pre_cat)
+            else:
+                matched = instance_masks.get(cat, [])
+                candidates = [(ii, matched[ii])] if ii < len(matched) else []
+            for idx, es in candidates:
                 for e in es:
                     if e["frame_id"] == opt_f:
                         area = int((e["mask"] > 0.5).sum())
                         if area > best_area:
                             best_area, best_idx = area, idx
+                            best_masks = es
             if best_idx is None:
                 print(f"[warn] {cat}_{ii}: 找不到 frame {opt_f} 的 mask, k=1 跳过")
                 rescaled[cat].append({**c, "T": T.copy()})
                 continue
 
             ext_pc, moved, n_used, n_total, z_max = estimate_extent(
-                wp, pre_cat[best_idx])
+                wp, best_masks)
             assert ext_pc is not None, f"{cat}_{ii}: 无有效帧"
 
             # 当前 mesh 世界尺寸 → k
@@ -194,7 +200,7 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
                 # (椅子埋地 z=-0.682, 拉低全场景 min; 2% 分位在地面附近, 更可靠)
                 _all_z = np.concatenate([wp[i].reshape(-1, 3) for i in range(len(wp))])[:, 2]
                 ground_z = float(np.percentile(_all_z, 2))
-                z_min_pc = float(np.array([s[3][2] for s in frame_stats(wp, pre_cat[best_idx])]).min())
+                z_min_pc = float(np.array([s[3][2] for s in frame_stats(wp, best_masks)]).min())
                 z_range = float(z_max - ground_z)  # 地面到顶面的实际高度
                 k_xy = float(np.median(ext_pc[:2] / np.maximum(ext_mesh[:2], 1e-6)))
                 if z_min_pc - ground_z > 0.30:

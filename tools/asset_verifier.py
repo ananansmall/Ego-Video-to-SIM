@@ -7,44 +7,15 @@ from PIL import Image
 
 from src.vlm_logger import vlm_inference, set_vlm_log_dir
 
-try:
-    from transformers import AutoModelForVision2Seq, AutoProcessor
-except ImportError:
-    from transformers import AutoModelForImageTextToText as AutoModelForVision2Seq
-    from transformers import AutoProcessor
-
-
-VLM_CANDIDATES = [
-    "/mnt/data/lza/models/Qwen3.5-9B",
-    "/mnt/data/lza/models/models--Qwen--Qwen2.5-VL-3B-Instruct",
-]
-
+from tools.sensenova_client import DEFAULT_MODEL, get_sensenova_client, validate_model
 
 def _find_vlm_checkpoint():
-    for candidate in VLM_CANDIDATES:
-        if not os.path.exists(candidate):
-            continue
-        if "snapshots" in candidate:
-            snapshots_dir = os.path.join(candidate, "snapshots")
-            if os.path.exists(snapshots_dir):
-                snapshots = [d for d in os.listdir(snapshots_dir) if os.path.isdir(os.path.join(snapshots_dir, d))]
-                if snapshots:
-                    return os.path.join(snapshots_dir, snapshots[0])
-        else:
-            return candidate
-    return None
+    """Return the only configured semantic VLM backend."""
+    return DEFAULT_MODEL
 
 
-def _load_vlm(checkpoint_path):
-    processor = AutoProcessor.from_pretrained(checkpoint_path, trust_remote_code=True)
-    model = AutoModelForVision2Seq.from_pretrained(
-        checkpoint_path, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True
-    )
-    model.eval()
-    return model, processor
-
-
-# VLM 推理函数已从 src/vlm_logger 导入，不再在此处定义
+def _load_vlm(checkpoint_path=None):
+    return get_sensenova_client(validate_model(checkpoint_path)), None
 
 
 def _check_mesh_size(instance_info, category, world_points, instance_masks, min_ratio=0.05, max_ratio=5.0):
@@ -179,8 +150,8 @@ def _check_vlm_render(instance_info, category, model, processor):
             return True, f"VLM确认是'{category}' (回复: {output})"
         else:
             return False, f"VLM认为不是'{category}' (回复: {output})"
-    except Exception:
-        return None
+    except Exception as exc:
+        raise RuntimeError(f"Stage3.5 SenseNova asset verification failed: {exc}") from exc
 
 
 def verify_all_instances(all_instances, all_optimal_frame_ids, deduplicated_all_masks,
@@ -212,12 +183,12 @@ def verify_all_instances(all_instances, all_optimal_frame_ids, deduplicated_all_
 
     if vlm_checkpoint:
         print(f"\n🔍 Stage 3.5: 多维度投票验证3D资产")
-        print(f"   VLM: {vlm_checkpoint}")
+        print(f"   VLM: SenseNova ({vlm_checkpoint})")
         print(f"   投票维度: mesh大小 / 点云质量 / VLM渲染")
         print(f"   否决阈值: >= {min_votes} 票否决才删除")
         vlm_model, vlm_proc = _load_vlm(vlm_checkpoint)
     else:
-        print("⚠️  未找到VLM模型，仅使用几何验证")
+        raise RuntimeError("Stage3.5 SenseNova VLM backend is unavailable")
 
     verified_instances = {}
     for category, category_instances in all_instances.items():

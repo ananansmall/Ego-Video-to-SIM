@@ -52,7 +52,7 @@ GLB 文件说明 (按启用的 Stage 决定文件名):
   --vggt_model        3D重建模型: vggt(默认) | vggt_omega | vggt4d
   --max_frames        VGGT最大帧数 (默认160)
   --max_frames_stage1 Stage1采样关键帧数 (默认10)
-  --vlm_checkpoint    VLM模型路径 (默认自动查找)
+  --vlm_checkpoint    SenseNova VLM 模型 (默认 sensenova-6.8-flash)
   --enable_stage4     启用Stage 4视觉-空间对齐
   --enable_stage5     启用Stage 5高级语义精修 (5.1+5.2)
   --stage5_method     Stage5.1关系推断方式: scene_graph(默认) | per_object
@@ -193,24 +193,83 @@ from src.sp_refinement import (
 )
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_VLM_CHECKPOINT = "/mnt/data/lza/models/Qwen3.5-9B"
+DEFAULT_VLM_CHECKPOINT = "sensenova-6.8-flash"
 
 
 def _resolve_vlm_checkpoint(checkpoint_arg):
-    """自动查找可用的VLM模型路径，优先级: 用户指定 > Qwen3.5-9B > Qwen2.5-VL-3B"""
-    if checkpoint_arg and os.path.exists(checkpoint_arg):
-        return checkpoint_arg
-    if os.path.exists(DEFAULT_VLM_CHECKPOINT):
-        return DEFAULT_VLM_CHECKPOINT
-    fallback = "/mnt/data/lza/models/models--Qwen--Qwen2.5-VL-3B-Instruct"
-    if os.path.exists(fallback):
-        snapshots_dir = os.path.join(fallback, "snapshots")
-        if os.path.exists(snapshots_dir):
-            snapshots = [d for d in os.listdir(snapshots_dir)
-                         if os.path.isdir(os.path.join(snapshots_dir, d))]
-            if snapshots:
-                return os.path.join(snapshots_dir, snapshots[0])
-    return None
+    """Resolve the only supported generative VLM backend; reject local checkpoints."""
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
+    return validate_model(checkpoint_arg or DEFAULT_MODEL)
+
+
+def run_view_posthook(args, glb_path):
+    """Publish the final run through the one canonical view renderer/registry."""
+    if not args.input_video or not os.path.isfile(args.input_video):
+        print("   ⏭️ 固定 view 后处理跳过: 当前运行没有视频源", flush=True)
+        return
+    renderer = os.path.join(REPO_ROOT, "view", "render_case.py")
+    if not os.path.isfile(renderer):
+        raise FileNotFoundError(f"fixed view renderer missing: {renderer}")
+    import re as _re
+    import hashlib as _hashlib
+    def _sha256_file(path):
+        digest = _hashlib.sha256()
+        with open(path, "rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    digest = _sha256_file(args.input_video)
+    stem = os.path.splitext(os.path.basename(args.input_video))[0]
+    safe_stem = _re.sub(r"[^A-Za-z0-9_.-]+", "_", stem).strip("_.-") or "ras_run"
+    case_id = f"{safe_stem}_{digest[:12]}"
+    pointcloud = os.path.join(args.output_path, "point_cloud.ply")
+    common = [sys.executable, renderer,
+              "--case-id", case_id,
+              "--run-dir", os.path.abspath(args.output_path),
+              "--source-video", os.path.abspath(args.input_video),
+              "--glb", os.path.abspath(glb_path)]
+    if os.path.isfile(pointcloud):
+        common += ["--pointcloud", os.path.abspath(pointcloud)]
+
+    # Reuse exact matching outputs or call the registered existing renderer.
+    # Keep simulation explicitly controlled by --enable_mobrt.
+    for mode in ("cloud", "mesh"):
+        command = common + ["--mode", mode]
+        print(f"   🖼️ 固定 view 渲染入口 ({mode}): {' '.join(command)}", flush=True)
+        subprocess.run(command, cwd=REPO_ROOT, check=True)
+
+    if not args.enable_mobrt:
+        print("   ⏭️ SAPIEN view 保持占位 (使用 --enable_mobrt 启用)", flush=True)
+        return
+
+    graph_path = os.path.join(args.output_path, "relations_scene_graph.json")
+    if not os.path.isfile(graph_path):
+        print(f"   ⚠️ SAPIEN view 阻塞: 缺少 Stage5 scene graph ({graph_path})", flush=True)
+        return
+    with open(graph_path, encoding="utf-8") as stream:
+        graph = json.load(stream)
+    if not isinstance(graph.get("scene_graph_objects"), list) or not graph["scene_graph_objects"]:
+        print("   ⚠️ SAPIEN view 阻塞: Stage5 scene graph 缺少实例列表", flush=True)
+        return
+    graph_copy_dir = os.path.join(args.output_path, "view", ".cache", "simulation_input")
+    os.makedirs(graph_copy_dir, exist_ok=True)
+    graph_copy = dict(graph)
+    graph_copy["source_video_sha256"] = digest
+    graph_copy["source_glb_sha256"] = _sha256_file(glb_path)
+    graph_copy["provenance"] = {
+        "original_relation_graph": os.path.abspath(graph_path),
+        "original_relation_graph_sha256": _sha256_file(graph_path),
+        "source_video": os.path.abspath(args.input_video),
+        "source_video_sha256": digest,
+        "glb": os.path.abspath(glb_path),
+    }
+    simulation_input = os.path.join(graph_copy_dir, "relations_scene_graph.json")
+    with open(simulation_input, "w", encoding="utf-8") as stream:
+        json.dump(graph_copy, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    command = common + ["--simulation-dir", graph_copy_dir, "--mode", "simulation"]
+    print(f"   🎞️ 固定 view 渲染入口 (simulation): {' '.join(command)}", flush=True)
+    subprocess.run(command, cwd=REPO_ROOT, check=True)
 
 
 def run_stage1(input_video, output_path, vlm_checkpoint, max_frames_stage1=12, vggt_max_frames=120):
@@ -321,8 +380,212 @@ def _load_vlm_model(checkpoint):
     return load_vlm_model(checkpoint)
 
 
+
+def _stage2_geocalib_crosscheck(input_video, predictions, selected_R, selected_t,
+                                alignment_stage, alignment_info, cache_path=None):
+    """Independent gravity-direction diagnostic; never applies its candidate transform."""
+    import hashlib as _hashlib
+    import json as _json
+    from pathlib import Path as _Path
+
+    def _fingerprint(_R, _t):
+        return _hashlib.sha256(
+            np.asarray(_R, dtype='<f8').tobytes(order='C') +
+            np.asarray(_t, dtype='<f8').tobytes(order='C')
+        ).hexdigest()
+
+    def _file_sha(_path):
+        _h = _hashlib.sha256()
+        with open(_path, 'rb') as _f:
+            for _b in iter(lambda: _f.read(1024 * 1024), b''):
+                _h.update(_b)
+        return _h.hexdigest()
+
+    selected_R = np.asarray(selected_R, dtype=np.float64).copy()
+    selected_t = np.asarray(selected_t, dtype=np.float64).copy()
+    selected_fp_before = _fingerprint(selected_R, selected_t)
+    cache_meta = {}
+    inference_source = None
+    independent = True
+
+    try:
+        if cache_path:
+            cache_path = _Path(cache_path)
+            cache_outer = _json.loads(cache_path.read_text(encoding='utf-8'))
+            geo = (cache_outer.get('geocalib_output') or
+                   cache_outer.get('geocalib_up_corrected') or cache_outer)
+            geo_input = geo.get('input', {}) if isinstance(geo, dict) else {}
+            source_video = (cache_outer.get('source_video') or
+                            geo_input.get('source_video') or geo.get('source_video'))
+            expected_video_sha = (cache_outer.get('source_video_sha256') or
+                                  geo.get('source_video_sha256') or
+                                  geo_input.get('source_video_sha256'))
+            actual_video_sha = _file_sha(input_video) if os.path.isfile(input_video) else None
+            same_path = bool(source_video and os.path.realpath(source_video) ==
+                             os.path.realpath(input_video))
+            same_sha = bool(expected_video_sha and actual_video_sha and
+                            expected_video_sha == actual_video_sha)
+            if expected_video_sha and actual_video_sha and not same_sha:
+                raise ValueError('geocalib_cache_source_video_sha256_mismatch')
+            if not same_path and not same_sha:
+                raise ValueError('geocalib_cache_source_video_unverified')
+            cache_meta = {
+                'cache_path': str(cache_path),
+                'cache_sha256': _file_sha(cache_path),
+                'source_video': source_video,
+                'source_video_sha256_expected': expected_video_sha,
+                'source_video_sha256_actual': actual_video_sha,
+                'source_video_verification': 'sha256_match' if same_sha else 'resolved_path_match',
+                'source_raw_npz': geo_input.get('source_raw_npz'),
+                'source_raw_npz_sha256': geo_input.get('source_raw_npz_sha256'),
+            }
+            cache_raw_npz = geo_input.get('source_raw_npz')
+            expected_npz_sha = geo_input.get('source_raw_npz_sha256')
+            if not cache_raw_npz or not expected_npz_sha or not os.path.isfile(cache_raw_npz):
+                raise ValueError('geocalib_cache_raw_npz_provenance_missing')
+            actual_npz_sha = _file_sha(cache_raw_npz)
+            if actual_npz_sha != expected_npz_sha:
+                raise ValueError('geocalib_cache_raw_npz_sha256_mismatch')
+            with np.load(cache_raw_npz, allow_pickle=False) as _raw:
+                if 'world_points' not in _raw.files or 'raw_w2c' not in _raw.files:
+                    raise ValueError('geocalib_cache_raw_npz_missing_world_points_or_raw_w2c')
+                _cached_world = np.asarray(_raw['world_points'])
+                _cached_w2c = np.asarray(_raw['raw_w2c'])
+                _pred_world = np.asarray(predictions['world_points'])
+                _pred_w2c = np.asarray(predictions['extrinsics'])
+                _world_match = (_cached_world.shape == _pred_world.shape and
+                                np.array_equal(_cached_world, _pred_world, equal_nan=True))
+                _w2c_match = (_cached_w2c.shape == _pred_w2c.shape and
+                              np.array_equal(_cached_w2c, _pred_w2c, equal_nan=True))
+            cache_meta['source_raw_npz_sha256_actual'] = actual_npz_sha
+            cache_meta['raw_world_points_exact_match'] = bool(_world_match)
+            cache_meta['raw_w2c_exact_match'] = bool(_w2c_match)
+            if not _world_match or not _w2c_match:
+                raise ValueError('geocalib_cache_raw_predictions_not_exact_match')
+            info = geo.get('info') or geo.get('alignment_json') or {}
+            per_frame = info.get('per_frame')
+            if not isinstance(per_frame, list) or not per_frame:
+                raise ValueError('geocalib_cache_has_no_per_frame_records')
+            convention = (geo.get('geo_api_vector_convention') or
+                          info.get('geocalib_vec3d_convention') or '')
+            if 'up' not in str(convention).lower():
+                raise ValueError('geocalib_cache_up_convention_not_explicit')
+            fit_ids = (geo.get('fit_frame_ids') or geo_input.get('source_frame_index') or [])
+            cached_records = []
+            for _record in per_frame:
+                _rec = dict(_record)
+                try:
+                    _idx = int(_rec.get('frame_id'))
+                    if 0 <= _idx < len(fit_ids):
+                        _rec['source_frame_index'] = int(fit_ids[_idx])
+                except Exception:
+                    pass
+                cached_records.append(_rec)
+            geo_R, geo_t, geo_info = align_via_geocalib(
+                predictions['colors'], predictions['world_points'],
+                extrinsics=predictions['extrinsics'],
+                cached_per_frame=cached_records,
+            )
+            inference_source = 'cached_geocalib_per_frame_no_model_load'
+        elif str(alignment_stage).startswith('stage4_geocalib'):
+            geo_R, geo_t, geo_info = selected_R.copy(), selected_t.copy(), alignment_info or {}
+            inference_source = 'selected_stage4_call_reused'
+            independent = False
+        else:
+            geo_R, geo_t, geo_info = align_via_geocalib(
+                predictions['colors'], predictions['world_points'],
+                extrinsics=predictions['extrinsics'],
+            )
+            inference_source = 'fresh_geocalib_inference'
+        if not isinstance(geo_info, dict):
+            geo_info = {'reason': 'geocalib_returned_non_dict_info'}
+        geo_up = geo_info.get('gravity_world')
+        if geo_up is not None:
+            geo_up = np.asarray(geo_up, dtype=np.float64).reshape(-1)
+            if geo_up.shape != (3,) or not np.isfinite(geo_up).all() or np.linalg.norm(geo_up) <= 1e-8:
+                geo_up = None
+            else:
+                geo_up = geo_up / np.linalg.norm(geo_up)
+        primary_failed = (str(alignment_stage).endswith('_FAILED') or
+                          (str(alignment_stage).startswith('stage4_geocalib') and
+                           np.allclose(selected_R, np.eye(3), atol=1e-6)))
+        primary_up = selected_R[2].copy()
+        primary_up /= max(float(np.linalg.norm(primary_up)), 1e-12)
+        angle_deg = None
+        if geo_up is not None and not primary_failed:
+            angle_deg = float(np.degrees(np.arccos(np.clip(np.dot(primary_up, geo_up), -1.0, 1.0))))
+        frame_records = geo_info.get('per_frame') or []
+        confs = [float(x['confidence']) for x in frame_records
+                 if isinstance(x, dict) and x.get('confidence') is not None and
+                 np.isfinite(float(x['confidence']))]
+        quality = geo_info.get('quality') if isinstance(geo_info.get('quality'), dict) else {}
+        geo_failed = bool(geo_info.get('reason'))
+        if geo_up is None:
+            status = 'failed_no_direction'
+        elif primary_failed:
+            status = 'direction_only_primary_alignment_unavailable'
+        elif geo_failed:
+            status = 'direction_only_geo_quality_failed'
+        else:
+            status = 'direction_compared_candidate_available'
+        selected_fp_after = _fingerprint(selected_R, selected_t)
+        return {
+            'enabled': True,
+            'status': status,
+            'independent': independent,
+            'inference_source': inference_source,
+            'selected_alignment_stage': alignment_stage,
+            'selected_transform_fingerprint': selected_fp_before,
+            'selected_transform_fingerprint_after': selected_fp_after,
+            'selected_transform_unchanged': selected_fp_before == selected_fp_after,
+            'selected_transform_overwritten': False,
+            'selected_primary_up_raw_world': primary_up.tolist(),
+            'geocalib_gravity_up_raw_world': geo_up.tolist() if geo_up is not None else None,
+            'direction_difference_deg': angle_deg,
+            'geocalib_quality': quality,
+            'geocalib_failure_reason': geo_info.get('reason'),
+            'n_frames': geo_info.get('n_frames'),
+            'n_inliers': geo_info.get('n_inliers'),
+            'per_frame_confidence_summary': ({
+                'count': len(confs), 'mean': float(np.mean(confs)),
+                'median': float(np.median(confs)), 'min': float(np.min(confs)),
+                'max': float(np.max(confs)),
+            } if confs else None),
+            'per_frame': frame_records,
+            'candidate_transform_fingerprint': (
+                _fingerprint(geo_R, geo_t) if not geo_failed else None),
+            'candidate_transform_used': False,
+            'candidate_origin_semantics': (
+                'GeoCalib supplies gravity direction; bottom-10-percentile point centroid is only an origin heuristic, '
+                'not an observed or verified floor plane.'),
+            'candidate_floor_centroid_raw': geo_info.get('floor_centroid'),
+            'geocalib_vector_convention': geo_info.get('geocalib_vec3d_convention'),
+            'source': cache_meta or {'source_video': str(input_video)},
+            'quality_failure_preserved': geo_failed,
+        }
+    except Exception as e:
+        selected_fp_after = _fingerprint(selected_R, selected_t)
+        return {
+            'enabled': True, 'status': 'crosscheck_failed',
+            'independent': bool(cache_path) or not str(alignment_stage).startswith('stage4_geocalib'),
+            'inference_source': ('cached_geocalib_per_frame_no_model_load' if cache_path else
+                                 'selected_stage4_call_reused' if str(alignment_stage).startswith('stage4_geocalib') else
+                                 'fresh_geocalib_inference'),
+            'selected_alignment_stage': alignment_stage,
+            'selected_transform_fingerprint': selected_fp_before,
+            'selected_transform_fingerprint_after': selected_fp_after,
+            'selected_transform_unchanged': selected_fp_before == selected_fp_after,
+            'selected_transform_overwritten': False,
+            'direction_difference_deg': None,
+            'failure_reason': str(e),
+            'source': cache_meta or {'source_video': str(input_video)},
+            'candidate_origin_semantics': 'No floor claim; failed to produce a cross-check.',
+        }
+
+
 def run_stage2(input_video, output_path, categories_and_relations, max_frames=120,
-               vggt_model_type="vggt", vlm_checkpoint=None):
+               vggt_model_type="vggt", vlm_checkpoint=None,
+               geocalib_crosscheck=False, geocalib_crosscheck_cache=None):
     """
     Stage 2: VGGT 3D重建 + SAM3空间去重 (与main.py一致)
 
@@ -341,6 +604,8 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         output_path: 输出目录
         categories_and_relations: Stage1输出的类别-关系字典
         max_frames: VGGT最大帧数
+        geocalib_crosscheck: 额外记录独立GeoCalib方向交叉验证，不覆盖当前R/t
+        geocalib_crosscheck_cache: 可选的逐帧GeoCalib缓存JSON；提供时不加载模型
     返回:
         (vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks)
     """
@@ -385,20 +650,25 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
 
     # SAM3分割floor/wall → 对齐到房间坐标系
     sam3_image_model = load_sam3_image_model()
+    # Predictor extrinsics are raw world-to-camera; rendering cameras are unrelated.
+    _raw_w2c = np.asarray(vggt_prediction_results['extrinsics'], dtype=np.float64)
+    camera_positions = -np.einsum('nji,nj->ni', _raw_w2c[:, :3, :3], _raw_w2c[:, :3, 3])
     wall_masks, floor_masks = segment_wall_and_floor(
         vggt_prediction_results['colors'], sam3_image_model
     )
 
     # 五阶段坐标系对齐 (Stage1 严格 → Stage2 放宽 → Stage2.5 VLM辅助 → Stage3 大平面 → Stage4 GeoCalib)
     R, t, alignment_info = align_to_room_coordinate_system(
-        vggt_prediction_results['world_points'], wall_masks, floor_masks
+        vggt_prediction_results['world_points'], wall_masks, floor_masks,
+        camera_positions=camera_positions,
     )
     alignment_stage = "stage1_strict"
 
     if np.allclose(R, np.eye(3), atol=1e-6):
         print("   Stage1 (strict) 失败, 尝试 Stage2 (relaxed)...", flush=True)
         R, t, alignment_info = align_via_objects(
-            vggt_prediction_results['world_points'], wall_masks, floor_masks
+            vggt_prediction_results['world_points'], wall_masks, floor_masks,
+            camera_positions=camera_positions,
         )
         alignment_stage = "stage2_relaxed"
 
@@ -414,6 +684,7 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
                 vlm_model,
                 vlm_processor,
                 num_sample_frames=8,
+                camera_positions=camera_positions,
             )
             alignment_stage = "stage2.5_vlm_assisted"
             vlm_model = unload_model(vlm_model) if hasattr(vlm_model, 'cpu') else None
@@ -434,6 +705,7 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
             sam3_image_model,
             vlm_model,
             vlm_processor,
+            camera_positions=camera_positions,
         )
         alignment_stage = "stage3_large_plane"
         if vlm_model is not None:
@@ -462,6 +734,15 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
                   flush=True)
         else:
             alignment_stage = "stage4_geocalib"
+
+    # 独立GeoCalib方向交叉验证：只记录角差/质量，不替换已选R,t。
+    _geocalib_crosscheck_info = None
+    if geocalib_crosscheck or geocalib_crosscheck_cache:
+        _geocalib_crosscheck_info = _stage2_geocalib_crosscheck(
+            input_video, vggt_prediction_results, R.copy(), t.copy(),
+            alignment_stage, alignment_info,
+            cache_path=geocalib_crosscheck_cache,
+        )
 
     # 不再打印 R[2,2] 当质量指标 —— 它只在"VGGT 的 world 系恰好是 z-up"时才有
     # 意义, 而实测 46 个场景 |R[2,2]| 中位数仅 0.42 (最小 0.047) 却对齐良好。
@@ -501,11 +782,21 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         print(f"   原始视频帧数: {total_video_frames} (RGB {n_frames_rgb} 帧, "
               f"frame_ratio={total_video_frames / max(n_frames_rgb, 1):.2f})", flush=True)
 
+    import hashlib as _hashlib
+    _stage2_transform_fingerprint = _hashlib.sha256(
+        np.asarray(R, dtype='<f8').tobytes(order='C') +
+        np.asarray(t, dtype='<f8').tobytes(order='C')
+    ).hexdigest()
+    vggt_prediction_results['_stage2_transform_fingerprint'] = _stage2_transform_fingerprint
+
     coord_align_info = {
         "alignment_stage": alignment_stage,
         "R": R.tolist(),
         "t": t.tolist(),
+        "transform_fingerprint": _stage2_transform_fingerprint,
+        "transform_fingerprint_scheme": "sha256(float64-le R row-major || t)",
         "method_detail": alignment_info,
+        "independent_geocalib_crosscheck": _geocalib_crosscheck_info,
         "extrinsics_before_first_frame": extrinsics_before[0].tolist(),
         "extrinsics_after_first_frame": extrinsics_after[0].tolist(),
         "n_frames": n_frames_rgb,
@@ -516,6 +807,10 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
     coord_align_path = os.path.join(output_path, "coordinate_alignment.json")
     with open(coord_align_path, 'w', encoding='utf-8') as f:
         json.dump(coord_align_info, f, indent=2, ensure_ascii=False)
+    if _geocalib_crosscheck_info is not None:
+        _geo_crosscheck_path = os.path.join(output_path, "geocalib_crosscheck.json")
+        with open(_geo_crosscheck_path, 'w', encoding='utf-8') as _f:
+            json.dump(_geocalib_crosscheck_info, _f, indent=2, ensure_ascii=False)
     print(f"   💾 坐标系对齐信息已保存: {coord_align_path}", flush=True)
 
     # 保存VGGT中间结果（供Stage4和调试使用）
@@ -575,8 +870,7 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
                                                verbose=True, extra_images=_extra)
                 print(f"   [Stage 2] box 兜底已启用: {os.path.basename(_kf0)}", flush=True)
         except Exception as _e:
-            print(f"   [Stage 2] box 兜底初始化失败 (不影响主流程): {_e}", flush=True)
-            _box_provider = None
+            raise RuntimeError(f"Stage 2 SenseNova box fallback initialization failed: {_e}") from _e
 
     # 候选播种帧: 从 Stage1 的 keyframes_metadata.json 读"每帧可见哪些类别",
     # 作为 SAM3 多播种重试的候选。
@@ -738,6 +1032,35 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
 
     print(f"✅ Stage 2 完成 ({time.time()-_s2_start:.1f}s)", flush=True)
     return vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks
+
+
+def anchor_instance_to_first_observation(instance_info, centroid_data, optimal_frame_id):
+    """Anchor a single-frame asset to its first reliable observed centroid."""
+    if instance_info.get("mesh_source") == "pointcloud_fast" or not centroid_data:
+        return None
+    first_frame_id, first_centroid = centroid_data[0]
+    optimal_centroid = next(
+        (centroid for frame_id, centroid in centroid_data
+         if frame_id == optimal_frame_id),
+        None,
+    )
+    if optimal_centroid is None:
+        return None
+    previous = instance_info.get("first_observation_anchor")
+    if previous and previous["frame_id"] == int(first_frame_id):
+        return previous
+    offset = np.asarray(first_centroid) - np.asarray(optimal_centroid)
+    transform = np.asarray(instance_info["T"]).copy()
+    transform[:3, 3] += offset
+    instance_info["T"] = transform
+    record = {
+        "frame_id": int(first_frame_id),
+        "mesh_frame_id": int(optimal_frame_id),
+        "offset": offset.tolist(),
+        "translation_applied": True,
+    }
+    instance_info["first_observation_anchor"] = record
+    return record
 
 
 def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
@@ -1026,7 +1349,15 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                     continue
                 _full[_i] = build_static_instance(_tm, _cat, _i)
                 _n_static_done += 1
-            all_instances[_cat] = [x for x in _full if x is not None]
+            valid_indices = [i for i, instance in enumerate(_full)
+                             if instance is not None]
+            all_instances[_cat] = [_full[i] for i in valid_indices]
+            deduplicated_all_masks[_cat] = [_masks[i] for i in valid_indices]
+            all_optimal_frame_ids[_cat] = [
+                all_optimal_frame_ids[_cat][i] for i in valid_indices
+            ]
+            for source_index, instance in zip(valid_indices, all_instances[_cat]):
+                instance["input_instance_index"] = source_index
         print(f"   ⚡ 静态实例点云构网: {_n_static_done} 成功, "
               f"{_n_static_fail} 失败(已剔除)", flush=True)
 
@@ -1075,7 +1406,7 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
             # 不用 pick 时刻定锚: pick 判定本身有偏差, 锚点会跟着偏 (用户明确
             # 要求, 2026-10-31)。分割若在物体已被拿起后才首次成功 (首帧即手持
             # 空中), 也以首次出现为准 —— 后续 ground_fix 出口有沉地抢救兜底。
-            initial_frame_id = first_visible_frame_id
+            initial_frame_id = centroid_data[0][0]
             print(f"   {category}_{inst_idx}: 初始帧 = frame {initial_frame_id} "
                   f"(首次出现帧)", flush=True)
 
@@ -1122,6 +1453,15 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                     max_consecutive_high = max(max_consecutive_high, cur_consecutive)
                 else:
                     cur_consecutive = 0
+
+            # Anchor placement before the dynamic classification gates.
+            anchor_record = anchor_instance_to_first_observation(
+                instance_info, centroid_data, optimal_frame_id
+            )
+            if anchor_record:
+                print(f"   {category}_{inst_idx}: 首次可靠观测位姿 "
+                      f"frame {anchor_record['frame_id']} "
+                      f"(mesh frame {optimal_frame_id})", flush=True)
 
             # ── 最小可见帧数: <15帧不判动态 (统计不可靠) ──
             if len(centroid_data) < 15:
@@ -1317,9 +1657,11 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                 needs_adjust = False
 
                 # 平移调整
-                if np.linalg.norm(offset) > 0.01:
+                if (np.linalg.norm(offset) > 0.01
+                        and not instance_info.get("first_observation_anchor")):
                     T = instance_info["T"].copy()
                     T[:3, 3] += offset
+                    instance_info["T"] = T.copy()
                     needs_adjust = True
 
                 # 旋转调整: PCA 估计主方向
@@ -1343,12 +1685,12 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                         for _ai in range(3):
                             if float(np.dot(V_init[_ai], V_opt[_ai])) < 0:
                                 V_opt[_ai] *= -1
-                        R_pca = V_init @ V_opt.T
+                        R_pca = V_init.T @ V_opt
 
                         # 检查是否是合法旋转矩阵（反射矩阵行列式=-1需要修正）
                         if np.linalg.det(R_pca) < 0:
                             V_opt[2] *= -1
-                            R_pca = V_init @ V_opt.T
+                            R_pca = V_init.T @ V_opt
 
                         # 旋转角 (用于日志)
                         trace_R = np.trace(R_pca)
@@ -1638,6 +1980,12 @@ def run_stage5(output_path, categories_and_relations, all_instances,
         for rel in refined_relations.values()
     )
 
+    _strategy_path = os.path.join(output_path, "placement_strategies.json")
+    _strategy_meta_path = os.path.join(output_path, "placement_strategies.stage2.json")
+    _stage2_fp = (vggt_prediction_results or {}).get('_stage2_transform_fingerprint')
+    _strategy_mtime_before = (os.stat(_strategy_path).st_mtime_ns
+                              if os.path.isfile(_strategy_path) else None)
+    _strategy_refreshed_this_run = False
     if has_inter_object:
         print("\n   📍 5.2: 物体间支撑关系空间位置精修 (只修改other objects物体)", flush=True)
         from tools.refine_inter_object_placement import refine_inter_object_relations
@@ -1648,6 +1996,10 @@ def run_stage5(output_path, categories_and_relations, all_instances,
             scene_dir=output_path,
             only_refine_other_objects=True,
             preloaded_vlm=vlm_for_stage52,
+        )
+        _strategy_refreshed_this_run = (
+            os.path.isfile(_strategy_path) and
+            (_strategy_mtime_before is None or os.stat(_strategy_path).st_mtime_ns != _strategy_mtime_before)
         )
     else:
         # 没有物体间支撑关系时也要落盘 placement_strategies.json (空字典)。
@@ -1662,15 +2014,27 @@ def run_stage5(output_path, categories_and_relations, all_instances,
         print("\n   📍 5.2: 无物体间支撑关系，跳过精修", flush=True)
         try:
             import json as _json
-            _sp = os.path.join(output_path, "placement_strategies.json")
-            if not os.path.isfile(_sp):
-                with open(_sp, "w", encoding="utf-8") as _f:
-                    _json.dump({}, _f, indent=2, ensure_ascii=False)
+            _sp = _strategy_path
+            with open(_sp, "w", encoding="utf-8") as _f:
+                _json.dump({}, _f, indent=2, ensure_ascii=False)
+                _strategy_refreshed_this_run = True
                 print("   💾 放置策略已保存 (0 条, 无物体间支撑关系): "
                       f"{_sp}", flush=True)
         except Exception as _e:
             print(f"   ⚠️ 放置策略落盘失败 (不影响主流水线): {_e}", flush=True)
     _t52_time = time.time() - _t52
+    _strategy_fresh = _strategy_refreshed_this_run
+    if _stage2_fp and _strategy_fresh and os.path.isfile(_strategy_path):
+        import hashlib as _hashlib
+        _strategy_sha = _hashlib.sha256(open(_strategy_path, 'rb').read()).hexdigest()
+        with open(_strategy_meta_path, 'w', encoding='utf-8') as _mf:
+            json.dump({
+                'stage2_transform_fingerprint': _stage2_fp,
+                'placement_strategies_sha256': _strategy_sha,
+                'refreshed_in_stage5_run': True,
+            }, _mf, indent=2)
+    elif _stage2_fp:
+        print("   ⛔ Stage2变换有指纹，但摆放策略未在本次Stage5.2刷新；将拒绝复用旧策略", flush=True)
     print(f"   ⏱️ 5.2 耗时: {_t52_time:.1f}s", flush=True)
 
     # ── 5.25: 摆放补正 (必须在 5.2 之后) ──
@@ -1730,6 +2094,7 @@ def run_stage5(output_path, categories_and_relations, all_instances,
     # 5.2 落盘的每实例策略 (on_top/inside/...); 缺失时reseat 退化为只看关系,
     # 此时无法区分 inside, 会在日志打印提示。
     _strategy_path = os.path.join(output_path, "placement_strategies.json")
+    _strategy_meta_path = os.path.join(output_path, "placement_strategies.stage2.json")
     _strategies = None
     if os.path.isfile(_strategy_path):
         try:
@@ -1738,6 +2103,22 @@ def run_stage5(output_path, categories_and_relations, all_instances,
                 _strategies = _json.load(_f)
         except Exception as _e:
             print(f"   ⚠️ 读取 placement_strategies.json 失败: {_e}", flush=True)
+    if _stage2_fp:
+        import hashlib as _hashlib
+        _meta = None
+        try:
+            with open(_strategy_meta_path, encoding="utf-8") as _f:
+                _meta = json.load(_f)
+        except Exception:
+            pass
+        _actual_sha = (_hashlib.sha256(open(_strategy_path, 'rb').read()).hexdigest()
+                       if os.path.isfile(_strategy_path) else None)
+        if (not _meta or _meta.get('stage2_transform_fingerprint') != _stage2_fp or
+                _meta.get('placement_strategies_sha256') != _actual_sha):
+            _strategies = None
+            if has_inter_object:
+                raise RuntimeError("Stage2变换与placement_strategies缓存不匹配；需重新运行Stage5.2恢复摆放")
+            print("   ⚠️ 未复用缺失/过期的placement_strategies缓存", flush=True)
     all_instances, n_reseated = reseat_on_top_objects(
         all_instances, refined_relations, placement_strategies=_strategies, verbose=True)
     if _strategies is None:
@@ -2010,7 +2391,7 @@ def main(args):
     # 自动查找VLM模型
     vlm_checkpoint = _resolve_vlm_checkpoint(args.vlm_checkpoint)
     if vlm_checkpoint is None:
-        print("❌ 未找到VLM模型，请通过 --vlm_checkpoint 指定", flush=True)
+        print("❌ SenseNova 6.8 VLM model resolution failed", flush=True)
         sys.exit(1)
     print(f"🤖 VLM模型: {vlm_checkpoint}", flush=True)
 
@@ -2040,6 +2421,23 @@ def main(args):
         vggt_max_frames=args.max_frames,
     )
     _stage1_time = time.time() - _t1
+    # Record the source of Stage1 labels/relations without changing their JSON schema.
+    import hashlib as _hashlib
+    _prov_path = os.path.join(args.output_path, "stage1_vlm_provenance.json")
+    with open(stage1_json, "rb") as _f:
+        _stage1_sha = _hashlib.sha256(_f.read()).hexdigest()
+    _stage1_provenance = {
+        "stage": "stage1",
+        "relation_source": "manual_scene_json" if getattr(args, "scene_json", None) else "sensenova_api",
+        "vlm_backend": "manual_input" if getattr(args, "scene_json", None) else "sensenova-api",
+        "vlm_model": None if getattr(args, "scene_json", None) else "sensenova-6.8-flash",
+        "source_json": os.path.abspath(stage1_json),
+        "source_json_sha256": _stage1_sha,
+    }
+    with open(_prov_path, "w", encoding="utf-8") as _f:
+        json.dump(_stage1_provenance, _f, ensure_ascii=False, indent=2)
+        _f.write("\n")
+    print(f"🧾 Stage1 来源记录: {_prov_path} ({_stage1_provenance['relation_source']})", flush=True)
 
     # ── Stage 2: VGGT 3D重建 + SAM3空间去重 ──
     _t2 = time.time()
@@ -2047,6 +2445,9 @@ def main(args):
         args.input_video, args.output_path, categories_and_relations,
         max_frames=args.max_frames, vggt_model_type=args.vggt_model,
         vlm_checkpoint=vlm_checkpoint,
+        geocalib_crosscheck=(getattr(args, "stage2_geocalib_crosscheck", False) or
+                             bool(getattr(args, "stage2_geocalib_cache", None))),
+        geocalib_crosscheck_cache=getattr(args, "stage2_geocalib_cache", None),
     )
     _stage2_time = time.time() - _t2
 
@@ -2065,14 +2466,14 @@ def main(args):
         _t_rescale = time.time()
         all_instances = rescale_all_instances(
             args.output_path, all_instances, all_optimal_frame_ids,
-            report_path=_scale_report_p)
+            report_path=_scale_report_p, instance_masks=deduplicated_all_masks)
         print(f"✅ 尺寸校准完成 ({time.time() - _t_rescale:.1f}s)", flush=True)
     except Exception as _e:
         # 尺度校准失败会被静默降级 (k=1), 下游拿到的尺度漂移原样带入
         # (实测 wxD 圆凳 0.15m)。traceback + 落盘清单, 让失败可见。
         import traceback as _tb
         print(f"⚠️ 尺寸校准失败, 使用原始尺寸继续: {_e}", flush=True)
-        traceback.print_exc()
+        _tb.print_exc()
         try:
             with open(_scale_report_p, "w", encoding="utf-8") as _f:
                 json.dump({"status": "failed", "error": str(_e),
@@ -2167,6 +2568,7 @@ def main(args):
             'all_optimal_frame_ids': all_optimal_frame_ids,
             'categories_and_relations': categories_and_relations,
             'walls_info': walls_info,
+            'stage2_transform_fingerprint': vggt_prediction_results.get('_stage2_transform_fingerprint'),
         }, f)
     print(f"💾 all_instances.pkl 已保存: {pkl_path}", flush=True)
 
@@ -2187,7 +2589,10 @@ def main(args):
         import pickle as _pkl
         s4_pkl_path = os.path.join(args.output_path, "all_instances_stage4.pkl")
         with open(s4_pkl_path, 'wb') as f:
-            _pkl.dump(all_instances, f)
+            _pkl.dump({
+                'all_instances': all_instances,
+                'stage2_transform_fingerprint': vggt_prediction_results.get('_stage2_transform_fingerprint'),
+            }, f)
         print(f"💾 all_instances_stage4.pkl 已保存", flush=True)
         _stage4_time = time.time() - _t4
     else:
@@ -2221,7 +2626,7 @@ def main(args):
         except Exception as _e:
             import traceback as _tb
             print(f"⚠️ 地板/桌腿修复失败 (跳过, 不影响主流水线): {_e}", flush=True)
-            traceback.print_exc()
+            _tb.print_exc()
 
         if args.enable_stage4:
             save_final_glb(all_instances, args.output_path, "final_scene_stage4_5.glb")
@@ -2248,6 +2653,7 @@ def main(args):
                     'all_optimal_frame_ids': all_optimal_frame_ids,
                     'categories_and_relations': categories_and_relations,
                     'walls_info': walls_info,
+            'stage2_transform_fingerprint': vggt_prediction_results.get('_stage2_transform_fingerprint'),
                 }, f)
             print(f"💾 all_instances.pkl 已更新 (Stage 5 后最终位姿): {pkl_path}",
                   flush=True)
@@ -2361,7 +2767,7 @@ def main(args):
         print("\n⏭️  Stage 6 材质物理标注已跳过 (使用 --enable_stage6 启用)", flush=True)
 
         # Stage5未启用时，物理验证仍可单独调用 (实验性功能)
-        if args.enable_physics_validation:
+        if args.enable_physics_validation and not args.enable_stage5:
             print("\n" + "=" * 70, flush=True)
             print("🔬 物理仿真验证 (SAPIEN, 独立模式)", flush=True)
             print("  ⚠️ 物理仿真是实验性功能，可能产生不合理结果", flush=True)
@@ -2454,6 +2860,8 @@ def main(args):
     else:
         glb_path = os.path.join(args.output_path, "final_scene_basic.glb")
 
+    run_view_posthook(args, glb_path)
+
     total_time = time.time() - total_start
     print("\n" + "=" * 70, flush=True)
     print(f"🎉 全部完成! 耗时 {total_time:.1f}s", flush=True)
@@ -2500,7 +2908,11 @@ if __name__ == "__main__":
     parser.add_argument("--output_path", type=str, default=None,
                         help="输出目录 (默认: ./output_v2/{video_stem})")
     parser.add_argument("--vlm_checkpoint", type=str, default=None,
-                        help="VLM模型路径 (默认: /mnt/data/lza/models/Qwen3.5-9B)")
+                        help="VLM model ID (fixed: sensenova-6.8-flash); local checkpoints are disabled")
+    parser.add_argument("--stage2_geocalib_crosscheck", action="store_true",
+                        help="Stage2对最终重力方向运行独立GeoCalib交叉验证；不覆盖当前R/t")
+    parser.add_argument("--stage2_geocalib_cache", type=str, default=None,
+                        help="复用逐帧GeoCalib JSON缓存；提供后不启动GeoCalib模型")
     parser.add_argument("--max_frames", type=int, default=160,
                         help="VGGT最大帧数 (Stage 2, 默认160)")
     parser.add_argument("--vggt_resolution", type=int, default=512,
@@ -2541,8 +2953,7 @@ if __name__ == "__main__":
                         help="关闭 Stage2 的 box 兜底 (文本提示切不出 mask 时用 6.8 "
                              "出的框重新提示 SAM3)。默认开启; 关闭则完全走原逻辑。")
     parser.add_argument("--use_api_vlm", action="store_true",
-                        help="Stage1 物体检测改用 opencode 的视觉模型 (默认本地 Qwen3.5-9B)。"
-                             "实测对纯色背景+小物体更稳, 不会凭空造物体。")
+                        help="Deprecated compatibility flag; all semantic VLM calls use SenseNova 6.8.")
     parser.add_argument("--all_sam3d", action="store_true",
                         help="所有实例都走 SAM3D (默认: 仅被抓取/操作的实例走 SAM3D, "
                              "静态实例改用 VGGT 点云直接构网以提速)")
@@ -2553,7 +2964,11 @@ if __name__ == "__main__":
     parser.add_argument("--physics_sim_steps", type=int, default=300,
                         help="物理仿真检测步数 (默认300)")
 
+    parser.add_argument("--enable_mobrt", action="store_true",
+                        help="Validate the Stage 5 GLB with the optional MobRT simulation backend")
     args = parser.parse_args()
+    if args.enable_mobrt and not (args.input_video and args.enable_stage5):
+        parser.error("--enable_mobrt requires --input_video and --enable_stage5")
 
     # ══════════════════════════════════════════════════════════════════════
     # Stage 4 (ICP 视觉-空间对齐) —— 永久禁用, 不要使用

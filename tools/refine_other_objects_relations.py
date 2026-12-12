@@ -85,7 +85,7 @@ python tools/refine_other_objects_relations.py \
     --scene_dir ./outputs/232 \
     --optimal_frames_dir ./outputs/232/optimal_frames \
     --keyframes_dir ./assets/key_frames/232 \
-    --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+    --vlm_checkpoint sensenova-6.8-flash
 
 # 指定输出路径
 python tools/refine_other_objects_relations.py \
@@ -124,11 +124,7 @@ import torch
 
 from src.vlm_logger import vlm_inference, set_vlm_log_dir
 
-try:
-    from transformers import AutoModelForVision2Seq, AutoProcessor
-except ImportError:
-    from transformers import AutoModelForImageTextToText as AutoModelForVision2Seq
-    from transformers import AutoProcessor
+from tools.sensenova_client import DEFAULT_MODEL, SenseNovaAPIError, get_sensenova_client, validate_model
 
 
 VALID_RELATIONSHIPS = [
@@ -1018,13 +1014,9 @@ def refine_other_objects_relations(
             keys = [f"{obj_name}_{i}" for i in range(n_inst)]
             print(f"   {obj_name} → {', '.join(keys)} ({n_inst}个实例)", flush=True)
 
-    print(f"\n🤖 加载VLM: {vlm_checkpoint}", flush=True)
-    model = AutoModelForVision2Seq.from_pretrained(
-        vlm_checkpoint, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True
-    )
-    model.eval()
-    processor = AutoProcessor.from_pretrained(vlm_checkpoint, trust_remote_code=True)
-    print(f"   ✅ VLM模型加载完成", flush=True)
+    model = get_sensenova_client(validate_model(vlm_checkpoint))
+    processor = None
+    print(f"\n☁️ SenseNova VLM: {model.model}", flush=True)
 
     all_votes = defaultdict(lambda: defaultdict(int))
 
@@ -1143,7 +1135,7 @@ def main():
       --scene_dir ./outputs/232 \\
       --optimal_frames_dir ./outputs/232/optimal_frames \\
       --keyframes_dir ./assets/key_frames/232 \\
-      --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+      --vlm_checkpoint sensenova-6.8-flash
         """)
     parser.add_argument('--stage1_json', type=str, required=True,
                         help='Stage1场景JSON路径 (如 ./assets/json_configs/232.json)')
@@ -1156,7 +1148,7 @@ def main():
     parser.add_argument('--keyframes_dir', type=str, default=None,
                         help='keyframes目录 (默认: 项目根目录/assets/key_frames/{scene_id}/)')
     parser.add_argument('--vlm_checkpoint', type=str, default=None,
-                        help='VLM模型路径')
+                        help='SenseNova VLM 模型 (固定 sensenova-6.8-flash)')
 
     args = parser.parse_args()
 
@@ -1169,22 +1161,7 @@ def main():
     if args.keyframes_dir is None:
         args.keyframes_dir = _infer_keyframes_dir(args.scene_dir)
 
-    if args.vlm_checkpoint is None:
-        default_model = "/mnt/data/lza/models/Qwen3.5-9B"
-        if os.path.exists(default_model):
-            args.vlm_checkpoint = default_model
-        else:
-            fallback = "/mnt/data/lza/models/models--Qwen--Qwen2.5-VL-3B-Instruct"
-            if os.path.exists(fallback):
-                snapshots_dir = os.path.join(fallback, "snapshots")
-                if os.path.exists(snapshots_dir):
-                    snapshots = [d for d in os.listdir(snapshots_dir) if os.path.isdir(os.path.join(snapshots_dir, d))]
-                    if snapshots:
-                        args.vlm_checkpoint = os.path.join(snapshots_dir, snapshots[0])
-
-    if args.vlm_checkpoint is None:
-        print("❌ 未找到VLM模型", flush=True)
-        return
+    args.vlm_checkpoint = validate_model(args.vlm_checkpoint or DEFAULT_MODEL)
 
     print("=" * 70, flush=True)
     print("🚀 Stage 4: 细化'other objects'关系", flush=True)

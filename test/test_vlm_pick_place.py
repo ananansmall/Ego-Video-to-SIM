@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""VLM (Qwen3.5-9B) Pick/Place 帧检测 vs 几何方法对比测试
+"""VLM (SenseNova 6.8) Pick/Place 帧检测 vs 几何方法对比测试
 
 方法: 仿 Stage1 的 VLM 加载方式, 给模型均匀抽帧的 color 图 (带帧号标注),
 prompt 要求输出每个物体抓取(pick)/放置(place)的大概帧号, 输出 JSON。
 然后与 pick_place_frames_combined.json (几何方法) 对比。
 """
 import os, sys, json, re
-import torch
 from PIL import Image, ImageDraw, ImageFont
 
 REPO = os.path.join(os.path.dirname(__file__), '..')
 sys.path.insert(0, REPO)
 
 BASE = os.path.join(REPO, 'output_v2')
-MODEL = "/mnt/data/lza/models/Qwen3.5-9B"
+MODEL = "sensenova-6.8-flash"
 N_SAMPLES = 12          # 均匀抽帧数 (与 Stage1 关键帧数一致)
 MAX_NEW_TOKENS = 1024
 
@@ -49,37 +48,15 @@ def draw_index(img, idx, total_hint):
 
 
 def load_vlm():
-    from transformers import AutoProcessor, AutoModelForImageTextToText
-    print(f"📦 加载 {MODEL} ...", flush=True)
-    processor = AutoProcessor.from_pretrained(MODEL, trust_remote_code=True)
-    model = AutoModelForImageTextToText.from_pretrained(
-        MODEL, trust_remote_code=True, torch_dtype=torch.bfloat16,
-        device_map="cuda:0")
-    model.eval()
-    print("✅ 模型加载完成", flush=True)
-    return model, processor
+    from tools.sensenova_client import get_sensenova_client, validate_model
+    return get_sensenova_client(validate_model(MODEL)), None
 
 
 def vlm_query(model, processor, prompt, images):
-    messages = [{"role": "user", "content":
-        [{"type": "text", "text": prompt}] +
-        [{"type": "image", "image": im} for im in images]}]
-    try:
-        inputs = processor.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True,
-            return_dict=True, return_tensors="pt", enable_thinking=False)
-    except TypeError:
-        inputs = processor.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True,
-            return_dict=True, return_tensors="pt")
-    inputs = inputs.to(model.device)
-    with torch.no_grad():
-        out = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS,
-                             pad_token_id=processor.tokenizer.eos_token_id,
-                             do_sample=False)
-    gen = [o[len(i):] for i, o in zip(inputs.input_ids, out)]
-    return processor.batch_decode(gen, skip_special_tokens=True)[0].strip()
-
+    from src.vlm_logger import vlm_inference
+    return vlm_inference(images, model, processor, prompt,
+                         max_new_tokens=MAX_NEW_TOKENS,
+                         caller="pick_place_comparison")
 
 def parse_json(text):
     m = re.search(r'\[.*\]', text, re.S)
@@ -111,6 +88,8 @@ def main():
             images.append(im)
         print(f"\n{'='*70}\n{scene} (n_rgb={n_rgb}, ratio={ratio}, 抽帧={fids})", flush=True)
 
+        from src.vlm_logger import set_vlm_log_dir
+        set_vlm_log_dir(scene_dir)
         raw = vlm_query(model, processor, PROMPT.format(n=N_SAMPLES), images)
         print(f"--- VLM raw ---\n{raw}\n--- end ---", flush=True)
         vlm_items = parse_json(raw)
@@ -134,7 +113,8 @@ def main():
         print(f"几何 检出 (RGB空间): {json.dumps(geo_items, ensure_ascii=False)}", flush=True)
 
         out = {'vlm_raw': raw, 'vlm_parsed': vlm_items, 'geometry': geo_items,
-               'sampled_fids': fids, 'frame_ratio': ratio, 'n_rgb': n_rgb}
+               'sampled_fids': fids, 'frame_ratio': ratio, 'n_rgb': n_rgb,
+               'request_metadata': model.last_response_metadata}
         with open(os.path.join(scene_dir, 'vlm_pick_place_compare.json'), 'w') as f:
             json.dump(out, f, indent=2, ensure_ascii=False)
 

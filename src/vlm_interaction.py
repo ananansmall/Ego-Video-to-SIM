@@ -14,7 +14,7 @@
   几何     → 哪个**实例**, 精确 pick/place 帧 (精确, 细)
   二者一致 → 采用; 只有一方有结论 → 用有结论的那方并记录来源
 
-任何失败 (模型加载失败/超时/解析失败) 都返回 [], 由调用方退化成纯几何判据。
+API 请求或响应解析失败会显式中断 Stage3.7；只有关闭 VLM 时才走纯几何路径。
 """
 import json
 import os
@@ -40,47 +40,21 @@ _IGNORE = {"hand", "hands", "arm", "arms", "human arm", "finger", "fingers",
            "desk", "counter", "countertop", "wall outlet", "socket", "door"}
 
 
-DEFAULT_CKPT = "/mnt/data/lza/models/Qwen3.5-9B"
-# 全局 VLM 缓存: 加载一次, Stage3.7 与 Stage5.1 复用。
-# 为什么要共享: Qwen3.5-9B 从磁盘加载实测要 ~10 分钟。原实现里 Stage3.7
-# (交互判断) 和 Stage5.1 (关系判断) 各加载一次, 纯浪费。
+DEFAULT_CKPT = "sensenova-6.8-flash"
+# 兼容缓存名保留；实际只复用无权重的 SenseNova API client。
 _VLM_CACHE = {}
 
 
 def get_shared_vlm(checkpoint=None, device="cuda"):
-    """返回 (model, processor); 同一 checkpoint 只加载一次。
-
-    失败会抛异常, 由调用方决定退化策略 (交互判断退化成纯几何, 不中断管线)。
-    """
-    ckpt = checkpoint or os.environ.get("VLM_CHECKPOINT") or DEFAULT_CKPT
-    if ckpt not in _VLM_CACHE:
-        import torch
-        from transformers import AutoProcessor, AutoModelForImageTextToText
-        processor = AutoProcessor.from_pretrained(ckpt, trust_remote_code=True)
-        model = AutoModelForImageTextToText.from_pretrained(
-            ckpt, trust_remote_code=True,
-            torch_dtype=torch.bfloat16, device_map=device)
-        model.eval()
-        _VLM_CACHE[ckpt] = (model, processor)
-    return _VLM_CACHE[ckpt]
+    """Compatibility name returning the fixed SenseNova client and no processor."""
+    from tools.sensenova_client import get_sensenova_client, validate_model
+    ckpt = validate_model(checkpoint or os.environ.get("VLM_CHECKPOINT") or DEFAULT_CKPT)
+    return get_sensenova_client(ckpt), None
 
 
 def release_shared_vlm():
-    """释放缓存 (管线结束时调用)。"""
-    global _VLM_CACHE
-    for m, _ in _VLM_CACHE.values():
-        try:
-            m.to("cpu")
-        except Exception:
-            pass
-    _VLM_CACHE = {}
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:
-        pass
-
+    """Compatibility no-op; API clients hold no local model weights."""
+    return None
 
 def _draw_index(img, idx, ratio_hint):
     from PIL import ImageDraw
@@ -92,13 +66,13 @@ def _draw_index(img, idx, ratio_hint):
 
 def _extract_json_array(text):
     if not text:
-        return []
+        return None
     t = text.strip()
     t = re.sub(r"^```(?:json)?\s*", "", t)
     t = re.sub(r"\s*```$", "", t)
     i = t.find("[")
     if i < 0:
-        return []
+        return None
     depth = 0
     for j in range(i, len(t)):
         if t[j] == "[":
@@ -110,99 +84,56 @@ def _extract_json_array(text):
                     v = json.loads(t[i:j + 1])
                     return v if isinstance(v, list) else []
                 except Exception:
-                    return []
-    return []
+                    return None
+    return None
 
 
 def vlm_detect_interactions(frame_paths, model_name=None, max_frames=12,
                             frame_ratio=1.0, device="cuda", verbose=True):
-    """用本地 VLM 判断哪些物体被手拿起/放下。
-
-    Args:
-        frame_paths: 均匀采样的帧路径列表 (会自动再抽到 max_frames)
-        model_name: VLM checkpoint; None 用环境变量/默认
-        frame_ratio: 采样帧号 → 原始帧号 的换算系数
-    Returns:
-        list of {"object": str, "pick_frame": int, "place_frame": int}
-        (帧号在**原始视频**时间轴)。失败时返回 []。
-    """
+    """Use the fixed SenseNova backend for the existing manipulation prompt."""
     if not frame_paths:
         return []
-    # 再采样到 max_frames
     if len(frame_paths) > max_frames:
         idx = [round(i * (len(frame_paths) - 1) / (max_frames - 1))
                for i in range(max_frames)]
         frame_paths = [frame_paths[i] for i in idx]
 
-    try:
-        import torch
-        from PIL import Image
-        from transformers import AutoProcessor, AutoModelForImageTextToText
-    except Exception as e:
-        if verbose:
-            print(f"   [VLM交互] 依赖缺失 ({type(e).__name__}), 退化为纯几何判据",
-                  flush=True)
-        return []
-
+    from PIL import Image
+    from src.vlm_logger import vlm_inference
     ckpt = model_name or os.environ.get("VLM_CHECKPOINT") or DEFAULT_CKPT
-    try:
-        if verbose:
-            print(f"   [VLM交互] 获取 VLM {os.path.basename(ckpt)} "
-                  f"(共享缓存, 重复调用不重新加载) ...", flush=True)
-        # 用共享缓存: 同一进程内 Stage3.7 / Stage5.1 复用, 省掉一次 ~10min 加载
-        model, processor = get_shared_vlm(ckpt, device=device)
-
-        images = []
-        for i, p in enumerate(frame_paths):
-            im = Image.open(p).convert("RGB")
-            images.append(_draw_index(im, i, frame_ratio))
-
-        content = [{"type": "image", "image": im} for im in images]
-        content.append({"type": "text",
-                        "text": PROMPT.format(n=len(images))})
-        messages = [{"role": "user", "content": content}]
-        inputs = processor.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=True,
-            return_dict=True, return_tensors="pt").to(model.device)
-        with torch.no_grad():
-            out = model.generate(**inputs, max_new_tokens=512, do_sample=False)
-        trimmed = out[:, inputs["input_ids"].shape[1]:]
-        text = processor.batch_decode(
-            trimmed, skip_special_tokens=True,
-            clean_up_tokenization_spaces=False)[0]
-        raw = _extract_json_array(text)
-        if verbose:
-            print(f"   [VLM交互] 原始输出: {text.strip()[:200]}", flush=True)
-    except Exception as e:
-        if verbose:
-            print(f"   [VLM交互] 推理失败 ({type(e).__name__}: {str(e)[:80]}), "
-                  f"退化为纯几何判据", flush=True)
-        return []
-    finally:
-        # 不再主动卸载 —— 模型在共享缓存里, 交给 release_shared_vlm() 统一释放。
-        # 原来这里 del + empty_cache, 会让下一次调用重新付 ~10min 加载代价。
-        pass
+    model, processor = get_shared_vlm(ckpt, device=device)
+    images = []
+    for i, path in enumerate(frame_paths):
+        im = Image.open(path).convert("RGB")
+        images.append(_draw_index(im, i, frame_ratio))
+    prompt = PROMPT.format(n=len(images))
+    text = vlm_inference(images, model, processor, prompt, max_new_tokens=512,
+                         caller="stage3_7_interactions")
+    raw = _extract_json_array(text)
+    if raw is None:
+        raise ValueError("Stage3.7 SenseNova response did not match the existing JSON array schema")
+    if verbose:
+        print(f"   [VLM交互] 原始输出: {text.strip()[:200]}", flush=True)
 
     out = []
     for it in raw:
         if not isinstance(it, dict):
-            continue
+            raise ValueError("Stage3.7 SenseNova response contains a non-object item")
         name = str(it.get("object", "")).strip().lower()
         if not name or name in _IGNORE:
             continue
         try:
             pf = int(float(it.get("pick_frame", -1)))
             pl = int(float(it.get("place_frame", -1)))
-        except Exception:
-            continue
+        except Exception as exc:
+            raise ValueError("Stage3.7 SenseNova response contains invalid frame indices") from exc
         if pf < 0 or pl < 0 or pl <= pf:
-            continue
+            raise ValueError("Stage3.7 SenseNova response contains an invalid pick/place interval")
         out.append({"object": name, "pick_frame": pf, "place_frame": pl})
     if verbose:
         print(f"   [VLM交互] 判定 {len(out)} 个被操作物体: "
               f"{[o['object'] for o in out]}", flush=True)
     return out
-
 
 def match_vlm_to_instances(vlm_items, categories, synonym_map=None):
     """把 VLM 报的类别名匹配到 Stage1 检出的类别上。

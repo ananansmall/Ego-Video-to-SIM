@@ -53,7 +53,7 @@
 
   # 指定 VLM 模型
   python3 tools/run_post_pipeline.py --scene_dir output_v2/hoi4d --stage5 \
-      --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+      --vlm_checkpoint sensenova-6.8-flash
 """
 
 import os
@@ -77,10 +77,12 @@ import torch
 os.environ["LIDRA_SKIP_INIT"] = "true"
 
 
-VLM_CHECKPOINT_CANDIDATES = [
-    "/mnt/data/lza/models/Qwen3.5-9B",
-    "/mnt/data_8THDD/lza/models/Qwen3.5-9B",
-]
+from tools.sensenova_client import DEFAULT_MODEL, validate_model
+
+
+def _resolve_vlm_checkpoint(vlm_checkpoint):
+    return validate_model(vlm_checkpoint or DEFAULT_MODEL)
+
 
 Y_UP_TO_Z_UP = np.array([
     [1, 0, 0, 0],
@@ -97,13 +99,6 @@ Z_UP_TO_Y_UP = np.array([
 ], dtype=np.float64)
 
 
-def _resolve_vlm_checkpoint(vlm_checkpoint):
-    if vlm_checkpoint and os.path.exists(vlm_checkpoint):
-        return vlm_checkpoint
-    for cand in VLM_CHECKPOINT_CANDIDATES:
-        if os.path.exists(cand):
-            return cand
-    return vlm_checkpoint
 
 
 def setup_logging(scene_dir, prefix="post_pipeline"):
@@ -235,6 +230,22 @@ def load_vggt_results(scene_dir, files):
     }
 
 
+def _stage2_transform_fingerprint_from_scene(scene_dir):
+    """Fingerprint the exact raw-to-aligned R/t saved by Stage2."""
+    path = os.path.join(scene_dir, "coordinate_alignment.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        info = json.load(f)
+    if "R" not in info or "t" not in info:
+        return None
+    import hashlib
+    import numpy as np
+    R = np.asarray(info["R"], dtype="<f8")
+    t = np.asarray(info["t"], dtype="<f8")
+    return hashlib.sha256(R.tobytes(order="C") + t.tobytes(order="C")).hexdigest()
+
+
 def load_instances(scene_dir, prefer_stage4=False):
     """加载 all_instances, 优先 pkl, 回退 GLB
 
@@ -252,6 +263,8 @@ def load_instances(scene_dir, prefer_stage4=False):
     """
     import pickle
 
+    expected_transform_fp = _stage2_transform_fingerprint_from_scene(scene_dir)
+    rejected_pkl = []
     pkl_candidates = []
     if prefer_stage4:
         pkl_candidates.append(os.path.join(scene_dir, "all_instances_stage4.pkl"))
@@ -261,11 +274,20 @@ def load_instances(scene_dir, prefer_stage4=False):
         if os.path.isfile(pkl_path):
             with open(pkl_path, 'rb') as f:
                 pkl_data = pickle.load(f)
+            stored_transform_fp = (pkl_data.get('stage2_transform_fingerprint')
+                                    if isinstance(pkl_data, dict) else None)
+            if expected_transform_fp is not None and stored_transform_fp != expected_transform_fp:
+                rejected_pkl.append(os.path.basename(pkl_path))
+                continue
             if isinstance(pkl_data, dict) and 'all_instances' in pkl_data:
                 all_instances = pkl_data['all_instances']
             else:
                 all_instances = pkl_data
             return all_instances, f"pkl: {os.path.basename(pkl_path)}"
+
+    if expected_transform_fp is not None:
+        return None, ("拒绝回退到无Stage2指纹的GLB；需重跑Stage3生成匹配当前R/t的all_instances.pkl" +
+                      (f"；拒绝的pkl={rejected_pkl}" if rejected_pkl else "；匹配pkl缺失"))
 
     glb_priority = ['final_scene_basic.glb']
     glb_path = None
@@ -598,10 +620,7 @@ def main(args):
     print(f"   Stage 5: {'✅ 启用' if do_stage5 else '⏭️  跳过'}", flush=True)
 
     vlm_checkpoint = _resolve_vlm_checkpoint(args.vlm_checkpoint)
-    if vlm_checkpoint is None:
-        print("⚠️ 未找到 VLM 模型, VLM-dependent 功能将使用规则回退", flush=True)
-    else:
-        print(f"🤖 VLM模型: {vlm_checkpoint}", flush=True)
+    print(f"☁️ SenseNova VLM: {vlm_checkpoint}", flush=True)
 
     files = discover_scene_files(scene_dir, run_stage4=do_stage4, run_stage5=do_stage5)
     print(f"\n📂 文件发现:", flush=True)
@@ -690,7 +709,10 @@ def main(args):
         import pickle
         pkl_path = os.path.join(scene_dir, "all_instances_stage4.pkl")
         with open(pkl_path, 'wb') as f:
-            pickle.dump(all_instances, f)
+            pickle.dump({
+                'all_instances': all_instances,
+                'stage2_transform_fingerprint': _stage2_transform_fingerprint_from_scene(scene_dir),
+            }, f)
         print(f"💾 all_instances_stage4.pkl 已保存", flush=True)
         save_glb(all_instances, scene_dir, "final_scene_stage4.glb")
     else:
@@ -780,7 +802,7 @@ if __name__ == "__main__":
                         help="手动指定 refined 关系 JSON (配合 --only_sp_refinement)")
 
     parser.add_argument("--vlm_checkpoint", type=str, default=None,
-                        help="VLM 模型路径 (默认自动查找)")
+                        help="固定 SenseNova VLM 模型 (默认 sensenova-6.8-flash)")
 
     parser.add_argument("--stage4_iterations", type=int, default=8,
                         help="Stage 4 ICP 迭代次数 (默认 8)")

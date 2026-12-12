@@ -11,7 +11,7 @@ from tools.infer_relations_scene_graph import infer_relations_scene_graph
 
 SCENE_DIR = os.path.join(REPO_ROOT, "output_v2", "3chair-bottle_vggt_omega")
 STAGE1_JSON = os.path.join(SCENE_DIR, "scene_3chair-bottle_stage1.json")
-VLM = "/mnt/data/lza/models/Qwen3.5-9B"
+VLM = "sensenova-6.8-flash"
 
 with open(STAGE1_JSON) as f:
     categories_and_relations = json.load(f)

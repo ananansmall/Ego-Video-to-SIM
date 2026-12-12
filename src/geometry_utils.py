@@ -208,7 +208,7 @@ def get_plane_info(pointmap, mask):
         'mean_distance': mean_distance
     }
 
-def align_to_room_coordinate_system(world_points, wall_masks, floor_masks, wall_mean_distance_thres=0.02, floor_mean_distance_thres=0.02):
+def align_to_room_coordinate_system(world_points, wall_masks, floor_masks, wall_mean_distance_thres=0.02, floor_mean_distance_thres=0.02, camera_positions=None):
     '''
     Align the scene to a room coordinate system based on the detected wall and floor masks.
     
@@ -273,6 +273,11 @@ def align_to_room_coordinate_system(world_points, wall_masks, floor_masks, wall_
     align_info['floor_mean_distance'] = float(floor_plane_info['mean_distance'])
     align_info['floor_centroid'] = [float(v) for v in floor_plane_info['centroid']]
     align_info['selected_floor_normal'] = [float(v) for v in floor_normal]
+    all_points = world_points.reshape(-1, 3)
+    floor_normal, camera_side_orientation = _orient_floor_normal_by_camera(
+        floor_normal, floor_plane_info['centroid'], all_points, camera_positions
+    )
+    floor_sign_source = 'camera_side' if camera_side_orientation['reliable'] else 'wall_centroid_pending'
     # choose the wall plane with the largest area and orthogonal (within 5 degrees) to the floor
     orthogonal_wall_plane_infos = [info for info in wall_plane_infos if abs(np.dot(info['normal'], floor_normal)) < np.cos(np.radians(85))]
     align_info['n_orthogonal_walls'] = len(orthogonal_wall_plane_infos)
@@ -281,10 +286,18 @@ def align_to_room_coordinate_system(world_points, wall_masks, floor_masks, wall_
         return np.eye(3), np.zeros(3), align_info
     wall_plane_info = max(orthogonal_wall_plane_infos, key=lambda x: x['area'])
     wall_normal_1 = wall_plane_info['normal']
-    # the floor normal should be upward, use the wall centroid to determine the direction of the wall normal
+    # Camera-side wins when reliable; use wall centroid only when camera evidence is ambiguous.
     floor_to_wall_vector = wall_plane_info['centroid'] - floor_plane_info['centroid']
-    if np.dot(floor_to_wall_vector, floor_normal) < 0:
-        floor_normal = -floor_normal
+    wall_signed_height = float(np.dot(floor_to_wall_vector, floor_normal))
+    if not camera_side_orientation['reliable']:
+        sign_tolerance = float(camera_side_orientation['signed_height_tolerance'])
+        if wall_signed_height < -sign_tolerance:
+            floor_normal = -floor_normal
+            floor_sign_source = 'wall_centroid'
+        elif abs(wall_signed_height) <= sign_tolerance:
+            floor_sign_source = 'raw_plane_sign_wall_ambiguous'
+        else:
+            floor_sign_source = 'wall_centroid'
     # get the third axis by cross product and refine the wall normal by cross product to ensure orthogonality
     wall_normal_2 = np.cross(floor_normal, wall_normal_1)
     wall_normal_2 = wall_normal_2 / np.linalg.norm(wall_normal_2)
@@ -308,6 +321,9 @@ def align_to_room_coordinate_system(world_points, wall_masks, floor_masks, wall_
     align_info['wall_area'] = float(wall_plane_info['area'])
     # floor_normal 可能在上面的 floor_to_wall 判据里被翻转过 (L286-287), 记最终值
     align_info['floor_normal_final'] = [float(v) for v in floor_normal]
+    align_info['floor_normal_sign_source'] = floor_sign_source
+    align_info['camera_side_orientation'] = camera_side_orientation
+    align_info['wall_centroid_signed_height_before_fallback'] = wall_signed_height
     # 仅记录, 不参与判定 —— R[2,2]=floor_normal[2] 只在"VGGT world 是 z-up"
     # 时才有意义, 而实测 46 个场景 |R[2,2]| 中位数 0.42 (最小 0.047) 却对齐良好。
     align_info['R22_not_a_metric'] = abs(float(R[2, 2]))
@@ -324,6 +340,105 @@ def _estimate_floor_centroid(all_points, floor_normal, bottom_percentile=10):
     bottom_mask = projections <= threshold
     return np.mean(all_points[bottom_mask], axis=0)
 
+
+def _orientation_scale_sample(all_points, max_samples=100000):
+    """Deterministic bounded sample used only for scale/tolerance diagnostics."""
+    points = np.asarray(all_points).reshape(-1, 3)
+    if len(points) > max_samples:
+        indices = np.linspace(0, len(points) - 1, max_samples, dtype=np.int64)
+        points = points[indices]
+    points = np.asarray(points, dtype=np.float64)
+    return points[np.all(np.isfinite(points), axis=1)]
+
+def _orient_floor_normal_by_camera(floor_normal, floor_centroid, all_points, camera_positions=None):
+    """Orient an explicitly selected support/floor plane toward reliable cameras."""
+    pts = _orientation_scale_sample(all_points)
+    if len(pts) >= 2:
+        lo = np.percentile(pts, 5, axis=0)
+        hi = np.percentile(pts, 95, axis=0)
+        robust_extent = float(np.linalg.norm(hi - lo))
+    else:
+        robust_extent = 0.0
+    tolerance = max(1e-6, 0.01 * robust_extent)
+    normal = np.asarray(floor_normal, dtype=float).reshape(3)
+    norm = float(np.linalg.norm(normal))
+    meta = {
+        'reliable': False,
+        'reason': 'camera_positions_missing',
+        'camera_count': 0,
+        'robust_scene_extent': robust_extent,
+        'signed_height_tolerance': float(tolerance),
+        'median_signed_height_before': None,
+        'positive_fraction_before': None,
+        'negative_fraction_before': None,
+        'within_tolerance_fraction': None,
+        'same_side_fraction_beyond_tolerance': None,
+        'sign_flipped': False,
+    }
+    if not np.isfinite(norm) or norm <= 1e-12:
+        meta['reason'] = 'invalid_floor_normal'
+        return normal, meta
+    normal = normal / norm
+    cams = np.asarray(camera_positions, dtype=float).reshape(-1, 3) if camera_positions is not None else np.empty((0, 3))
+    cams = cams[np.all(np.isfinite(cams), axis=1)]
+    meta['camera_count'] = int(len(cams))
+    if len(cams) == 0:
+        return normal, meta
+    center = np.asarray(floor_centroid, dtype=float).reshape(3)
+    if not np.all(np.isfinite(center)):
+        meta['reason'] = 'invalid_floor_centroid'
+        return normal, meta
+    heights = (cams - center) @ normal
+    med = float(np.median(heights))
+    positive = heights > tolerance
+    negative = heights < -tolerance
+    near = ~(positive | negative)
+    positive_fraction = float(np.mean(positive))
+    negative_fraction = float(np.mean(negative))
+    active_fraction = float(np.mean(~near))
+    same_side_fraction = max(positive_fraction, negative_fraction)
+    reliable = abs(med) > tolerance and active_fraction >= 0.80 and same_side_fraction >= 0.80
+    meta.update({
+        'reason': 'camera_side_consensus' if reliable else 'camera_side_ambiguous',
+        'reliable': bool(reliable),
+        'median_signed_height_before': med,
+        'positive_fraction_before': positive_fraction,
+        'negative_fraction_before': negative_fraction,
+        'within_tolerance_fraction': float(np.mean(near)),
+        'same_side_fraction_beyond_tolerance': same_side_fraction,
+        'median_abs_height_over_tolerance': float(abs(med) / tolerance),
+    })
+    if reliable and med < 0:
+        normal = -normal
+        meta['sign_flipped'] = True
+    return normal, meta
+
+def _orient_support_plane_normal(floor_normal, floor_centroid, all_points, camera_positions=None, return_info=False):
+    """Camera-first sign choice for semantic floor/support masks; scale-aware fallback."""
+    normal, info = _orient_floor_normal_by_camera(
+        floor_normal, floor_centroid, all_points, camera_positions
+    )
+    source = 'camera_side' if info['reliable'] else 'unresolved'
+    centroid_signed_height = None
+    if not info['reliable']:
+        pts = _orientation_scale_sample(all_points)
+        center = np.asarray(floor_centroid, dtype=float).reshape(3)
+        if len(pts) and np.all(np.isfinite(center)):
+            centroid = np.mean(pts, axis=0)
+            centroid_signed_height = float(np.dot(centroid - center, normal))
+            tolerance = float(info['signed_height_tolerance'])
+            if abs(centroid_signed_height) > tolerance:
+                if centroid_signed_height < 0:
+                    normal = -normal
+                source = 'pointcloud_centroid'
+            else:
+                source = 'unresolved_below_scale_tolerance'
+    info = dict(info)
+    info['orientation_source'] = source
+    info['pointcloud_centroid_signed_height'] = centroid_signed_height
+    if return_info:
+        return normal, info
+    return normal
 
 def _orient_floor_normal(floor_normal, floor_centroid, all_points, camera_positions=None):
     """确保 floor_normal 朝上 (朝向场景上方).
@@ -388,7 +503,8 @@ def align_via_objects(world_points, wall_masks, floor_masks,
                       wall_mean_distance_thres=0.05,
                       floor_mean_distance_thres=0.05,
                       orthogonal_threshold_deg=80,
-                      floor_area_min=0.5):
+                      floor_area_min=0.5,
+                      camera_positions=None):
     '''
     阶段2: 放宽阈值 + 只用floor平面建立坐标系.
 
@@ -454,7 +570,9 @@ def align_via_objects(world_points, wall_masks, floor_masks,
         }
 
     all_points = world_points.reshape(-1, 3)
-    floor_normal = _orient_floor_normal(floor_normal, floor_centroid, all_points)
+    floor_normal, orientation_info = _orient_support_plane_normal(
+        floor_normal, floor_centroid, all_points, camera_positions, return_info=True
+    )
 
     orthogonal_wall_plane_infos = [info for info in wall_plane_infos
                                    if abs(np.dot(info['normal'], floor_normal)) < np.cos(np.radians(orthogonal_threshold_deg))]
@@ -475,11 +593,13 @@ def align_via_objects(world_points, wall_masks, floor_masks,
         'floor_mean_distance': float(floor_plane_info['mean_distance']),
         'n_floor_valid': len(floor_plane_infos),
         'n_wall_orthogonal': len(orthogonal_wall_plane_infos),
+        'floor_normal_orientation': orientation_info,
     }
 
 
 def align_via_large_plane(world_points, large_plane_masks, colors=None, sam3_image_model=None,
-                          vlm_model=None, vlm_processor=None, floor_mean_distance_thres=0.05):
+                          vlm_model=None, vlm_processor=None, floor_mean_distance_thres=0.05,
+                          camera_positions=None):
     '''
     阶段3: 用SAM3大平面mask拟合floor平面.
 
@@ -537,7 +657,9 @@ def align_via_large_plane(world_points, large_plane_masks, colors=None, sam3_ima
     floor_centroid = floor_plane_info['centroid']
 
     all_points = world_points.reshape(-1, 3)
-    floor_normal = _orient_floor_normal(floor_normal, floor_centroid, all_points)
+    floor_normal, orientation_info = _orient_support_plane_normal(
+        floor_normal, floor_centroid, all_points, camera_positions, return_info=True
+    )
 
     R, t = _build_R_t_from_floor(world_points, floor_normal, floor_centroid, wall_normal_1=None)
 
@@ -546,6 +668,7 @@ def align_via_large_plane(world_points, large_plane_masks, colors=None, sam3_ima
         'floor_area': float(floor_plane_info['area']),
         'floor_mean_distance': float(floor_plane_info['mean_distance']),
         'n_planes': len(plane_infos),
+        'floor_normal_orientation': orientation_info,
     }
     result_info.update(scene_info)
     return R, t, result_info
@@ -554,7 +677,8 @@ def align_via_large_plane(world_points, large_plane_masks, colors=None, sam3_ima
 def align_via_vlm_floor_points(world_points, images, sam3_image_model,
                                vlm_model, vlm_processor,
                                num_sample_frames=4,
-                               floor_mean_distance_thres=0.05):
+                               floor_mean_distance_thres=0.05,
+                               camera_positions=None):
     """
     阶段2.5: VLM识别地面参考点 + SAM3 box prompt分割 + 平面拟合.
 
@@ -633,7 +757,9 @@ def align_via_vlm_floor_points(world_points, images, sam3_image_model,
     floor_centroid = floor_plane_info['centroid']
 
     all_points = world_points.reshape(-1, 3)
-    floor_normal = _orient_floor_normal(floor_normal, floor_centroid, all_points)
+    floor_normal, orientation_info = _orient_support_plane_normal(
+        floor_normal, floor_centroid, all_points, camera_positions, return_info=True
+    )
 
     R, t = _build_R_t_from_floor(world_points, floor_normal, floor_centroid, wall_normal_1=None)
 
@@ -644,6 +770,7 @@ def align_via_vlm_floor_points(world_points, images, sam3_image_model,
         'n_vlm_frames': len(reference_points_per_frame),
         'n_sam3_masks': len(floor_masks),
         'n_valid_planes': len(plane_infos),
+        'floor_normal_orientation': orientation_info,
     }
 
 
@@ -737,7 +864,7 @@ def _gravity_consistency_quality(gravity_world, inlier_mask=None, confidences=No
 
 def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_threshold=3.0,
                        quality_threshold=0.3, max_gravity_angle_deg=15.0,
-                       min_inlier_ratio=0.5):
+                       min_inlier_ratio=0.5, cached_per_frame=None):
     '''
     阶段4: 用 GeoCalib 从图像估计重力方向, 构造坐标系对齐.
 
@@ -752,10 +879,10 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
     中位数只有 5.3cm —— 对齐本身是好的。见下方质量判据处的详细说明。
 
     流程:
-      1. 对每帧图像运行 GeoCalib → 得到 gravity 向量 (相机坐标系, 指向 DOWN)
+      1. 对每帧图像运行 GeoCalib → 得到 gravity 向量 (相机坐标系, 指向 UP)
       2. 用 extrinsics 将每帧 gravity 从相机坐标变换到世界坐标
       3. 置信度加权的球面平均 + MAD 异常值剔除 → 世界坐标系下的 gravity
-      4. floor_normal = -gravity (UP), 用 bottom-percentile 估计 floor_centroid
+      4. floor_normal = gravity (UP), 用 bottom-percentile 估计 floor_centroid
       5. 构造 R, t; 用"重力估计的自洽性"判定质量 (不再用 |R[2,2]|)
 
     Args:
@@ -769,6 +896,8 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
       max_gravity_angle_deg: 新判据。各帧重力方向转到世界系后的离散度
           (中位夹角) 超过该角度即判定不可信 (默认15°)
       min_inlier_ratio: 新判据。MAD 剔除后的内点帧占比下限 (默认0.5)
+      cached_per_frame: 可选的已缓存GeoCalib逐帧记录，必须含UP方向的grav_world和真实confidence；
+          提供时只重放球面平均/质量判定，不加载GeoCalib模型。
 
     Returns:
       (R, t, info_dict): 成功
@@ -776,62 +905,111 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
     '''
     try:
         import torch
-        from geocalib import GeoCalib
     except ImportError:
-        return np.eye(3), np.zeros(3), {'reason': 'geocalib_not_installed'}
+        return np.eye(3), np.zeros(3), {
+            'reason': 'geocalib_not_installed' if cached_per_frame is None else 'torch_not_installed'
+        }
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = None
+    device = "cpu"
+    if cached_per_frame is None:
+        try:
+            from geocalib import GeoCalib
+        except ImportError:
+            return np.eye(3), np.zeros(3), {'reason': 'geocalib_not_installed'}
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        try:
+            model = GeoCalib(weights="pinhole").to(device)
+            model.eval()
+        except Exception as e:
+            return np.eye(3), np.zeros(3), {'reason': f'geocalib_load_failed: {e}'}
 
-    try:
-        model = GeoCalib(weights="pinhole").to(device)
-        model.eval()
-    except Exception as e:
-        return np.eye(3), np.zeros(3), {'reason': f'geocalib_load_failed: {e}'}
-
-    S = images.shape[0]
-    if max_frames is not None and S > max_frames:
-        indices = np.round(np.linspace(0, S - 1, max_frames)).astype(int)
-    else:
-        indices = np.arange(S)
-
-    gravity_world_vecs = []  # 世界坐标系下的 gravity 向量
+    gravity_world_vecs = []  # 世界坐标系下的 UP 向量
     confidences = []
     per_frame_info = []
-
-    with torch.no_grad():
-        for idx in indices:
-            img = images[idx]
-            img_tensor = torch.from_numpy(img).float().permute(2, 0, 1).unsqueeze(0) / 255.0
-            img_tensor = img_tensor.to(device)
+    if cached_per_frame is not None:
+        records = list(cached_per_frame)
+        n_attempted = len(records)
+        for record in records:
             try:
-                results = model.calibrate(img_tensor, camera_model="pinhole")
-                grav = results["gravity"]
-                grav_cam = grav.vec3d.squeeze(0).cpu().numpy()  # [3] 相机坐标系, 指向 DOWN
-                up_conf = results["up_confidence"].mean().item()
-                lat_conf = results["latitude_confidence"].mean().item()
-                conf = (up_conf + lat_conf) / 2.0
-
-                R_w2c = extrinsics[idx, :3, :3]  # (3,3) world→camera rotation
-                grav_world = R_w2c.T @ grav_cam    # camera→world: R_c2w = R_w2c.T
-
+                if not isinstance(record, dict):
+                    raise ValueError('cached frame record must be an object')
+                if record.get('error'):
+                    per_frame_info.append({
+                        'frame_id': record.get('frame_id'),
+                        'source_frame_index': record.get('source_frame_index'),
+                        'error': str(record['error']),
+                        'source': 'cached_per_frame',
+                    })
+                    continue
+                grav_world = np.asarray(record.get('grav_world'), dtype=np.float64).reshape(-1)
+                if grav_world.shape != (3,) or not np.isfinite(grav_world).all():
+                    raise ValueError('cached grav_world must be a finite 3-vector')
+                norm = float(np.linalg.norm(grav_world))
+                if norm <= 1e-8:
+                    raise ValueError('cached grav_world has zero norm')
+                grav_world = grav_world / norm
+                conf = float(record['confidence'])
+                if not np.isfinite(conf) or conf < 0:
+                    raise ValueError('cached confidence must be finite and nonnegative')
                 gravity_world_vecs.append(grav_world)
                 confidences.append(conf)
                 per_frame_info.append({
-                    'frame_id': int(idx),
-                    'grav_cam': grav_cam.tolist(),
+                    'frame_id': int(record.get('frame_id', len(per_frame_info))),
+                    'source_frame_index': record.get('source_frame_index'),
+                    'grav_cam': record.get('grav_cam'),
                     'grav_world': grav_world.tolist(),
                     'confidence': conf,
+                    'source': 'cached_per_frame',
                 })
             except Exception as e:
                 per_frame_info.append({
-                    'frame_id': int(idx),
+                    'frame_id': record.get('frame_id') if isinstance(record, dict) else None,
+                    'source_frame_index': record.get('source_frame_index') if isinstance(record, dict) else None,
                     'error': str(e),
+                    'source': 'cached_per_frame',
                 })
+    else:
+        S = images.shape[0]
+        if max_frames is not None and S > max_frames:
+            indices = np.round(np.linspace(0, S - 1, max_frames)).astype(int)
+        else:
+            indices = np.arange(S)
+        n_attempted = len(indices)
+        with torch.no_grad():
+            for idx in indices:
+                img = images[idx]
+                img_tensor = torch.from_numpy(img).float().permute(2, 0, 1).unsqueeze(0) / 255.0
+                img_tensor = img_tensor.to(device)
+                try:
+                    results = model.calibrate(img_tensor, camera_model="pinhole")
+                    grav = results["gravity"]
+                    grav_cam = grav.vec3d.squeeze(0).cpu().numpy()
+                    up_conf = results["up_confidence"].mean().item()
+                    lat_conf = results["latitude_confidence"].mean().item()
+                    conf = (up_conf + lat_conf) / 2.0
+                    R_w2c = extrinsics[idx, :3, :3]
+                    grav_world = R_w2c.T @ grav_cam
+                    gravity_world_vecs.append(grav_world)
+                    confidences.append(conf)
+                    per_frame_info.append({
+                        'frame_id': int(idx),
+                        'grav_cam': grav_cam.tolist(),
+                        'grav_world': grav_world.tolist(),
+                        'confidence': conf,
+                        'source': 'fresh_geocalib_inference',
+                    })
+                except Exception as e:
+                    per_frame_info.append({
+                        'frame_id': int(idx),
+                        'error': str(e),
+                        'source': 'fresh_geocalib_inference',
+                    })
 
     if len(gravity_world_vecs) == 0:
         return np.eye(3), np.zeros(3), {
             'reason': 'geocalib_no_frames',
-            'n_attempted': len(indices),
+            'n_attempted': n_attempted,
             'per_frame': per_frame_info,
         }
 
@@ -866,9 +1044,9 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
     inlier_confs = confs[inlier_mask]
     final_vec = spherical_mean(inlier_vecs, w=inlier_confs)
 
-    # final_vec 是世界坐标系下的 gravity (DOWN), floor_normal = -gravity (UP)
-    gravity_world = final_vec.numpy()  # [3], world coords, points DOWN
-    floor_normal = -gravity_world / np.linalg.norm(gravity_world)  # negate → UP
+    # final_vec 是世界坐标系下的 estimated UP, floor_normal = gravity (UP)
+    gravity_world = final_vec.numpy()  # [3], world coords, points UP
+    floor_normal = gravity_world / np.linalg.norm(gravity_world)  # API vector already points UP
 
     all_points = world_points.reshape(-1, 3)
     floor_centroid = _estimate_floor_centroid(all_points, floor_normal, bottom_percentile=10)
@@ -919,6 +1097,7 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
             'n_inliers': n_inliers,
             'per_frame': per_frame_info,
             'extrinsics_convention': 'w2c (world→camera)',
+            'geocalib_vec3d_convention': 'camera_up; legacy gravity_world stores up',
             'gravity_transform': 'grav_world = R_w2c.T @ grav_cam (= R_c2w @ grav_cam, camera→world)',
             'camera_position_transform': 'cam_pos = -R_w2c.T @ t_w2c (w2c 的 t 不是相机位置)',
         }
@@ -933,7 +1112,8 @@ def align_via_geocalib(images, world_points, extrinsics, max_frames=30, mad_thre
         'n_inliers': n_inliers,
         'per_frame': per_frame_info,
         'extrinsics_convention': 'w2c (world→camera)',
-        'gravity_transform': 'grav_world = R_w2c.T @ grav_cam (= R_c2w @ grav_cam, camera→world)',
+        'geocalib_vec3d_convention': 'camera_up; legacy gravity_world stores up',
+            'gravity_transform': 'grav_world = R_w2c.T @ grav_cam (= R_c2w @ grav_cam, camera→world)',
         'camera_position_transform': 'cam_pos = -R_w2c.T @ t_w2c (w2c 的 t 不是相机位置)',
     }
 
@@ -1060,21 +1240,165 @@ def get_optimal_view_frame_id(world_points, instance_masks, motion_threshold=0.1
         'num_valid_frames': num_valid_frames,
     }
 
-    # 无论动态/静态, 都用最大面积帧生成 mesh (动态物体在 mainv2 中再调整位置/姿态到 first_valid_frame)
-    optimal_frame_id = -1
-    max_area = 0
-    for instance_mask in instance_masks:
-        frame_id = instance_mask['frame_id']
-        mask = instance_mask['mask']
-        pointmap = world_points[frame_id]
-        area = compute_surface_area_from_pointmap(pointmap, mask)
-        if area > max_area:
-            max_area = area
-            optimal_frame_id = frame_id
+    # 资产帧选择与动态判定分离:
+    # - 无置信度: 保留历史 3D surface-area 最大帧行为。
+    # - 有置信度: 先按序列相对置信度和绝对可靠点比例过滤，再按 2D mask 可见面积选帧。
+    confidence_floor = 1.05  # world_points_conf 的有效置信度下限
+    min_reliable_point_ratio = 0.50
+    frame_selection = {
+        'policy': 'legacy_3d_surface_area',
+        'confidence_available': world_points_conf is not None,
+        'confidence_floor': confidence_floor if world_points_conf is not None else None,
+        'relative_confidence_threshold': None,
+        'min_reliable_point_ratio': min_reliable_point_ratio if world_points_conf is not None else None,
+        'fallback': False,
+        'fallback_reason': None,
+        'selected_frame_id': None,
+        'selected_reason': None,
+        'frames': [],
+    }
 
-    if optimal_frame_id < 0:
-        optimal_frame_id = first_valid_frame
+    if world_points_conf is None:
+        optimal_frame_id = -1
+        max_area = 0
+        for instance_mask in instance_masks:
+            frame_id = instance_mask['frame_id']
+            mask = instance_mask['mask']
+            pointmap = world_points[frame_id]
+            area = compute_surface_area_from_pointmap(pointmap, mask)
+            frame_selection['frames'].append({
+                'frame_id': int(frame_id),
+                'mask_area_px': int(np.count_nonzero(mask)),
+                'median_confidence': None,
+                'reliable_point_ratio': None,
+                'surface_area_3d': float(area),
+                'reliable': None,
+                'selection_reason': 'legacy_3d_surface_area',
+            })
+            if area > max_area:
+                max_area = area
+                optimal_frame_id = frame_id
+        if optimal_frame_id < 0:
+            optimal_frame_id = first_valid_frame
+            frame_selection['fallback'] = True
+            frame_selection['fallback_reason'] = 'no_positive_3d_surface_area'
+        frame_selection['selected_frame_id'] = int(optimal_frame_id)
+        frame_selection['selected_reason'] = 'legacy_max_3d_surface_area'
+        for record in frame_selection['frames']:
+            if record['frame_id'] == int(optimal_frame_id):
+                record['selection_reason'] = 'selected_legacy_max_3d_surface_area'
+                break
+    else:
+        confidence_records = []
+        frame_records = []
+        for instance_mask in instance_masks:
+            frame_id = int(instance_mask['frame_id'])
+            mask = np.asarray(instance_mask['mask']) > 0
+            mask_area_px = int(np.count_nonzero(mask))
+            pointmap = world_points[frame_id]
+            points = pointmap[mask]
+            point_finite = np.all(np.isfinite(points), axis=-1) if len(points) else np.zeros(0, dtype=bool)
+            conf_values = np.asarray(world_points_conf[frame_id])[mask]
+            conf_finite = np.isfinite(conf_values)
+            valid_conf = point_finite & conf_finite
+            median_confidence = (float(np.median(conf_values[valid_conf]))
+                                 if np.any(valid_conf) else None)
+            if median_confidence is not None:
+                confidence_records.append(median_confidence)
+            record = {
+                'frame_id': frame_id,
+                'mask_area_px': mask_area_px,
+                'median_confidence': median_confidence,
+                'reliable_point_ratio': 0.0,
+                'surface_area_3d': float(compute_surface_area_from_pointmap(pointmap, mask)),
+                'reliable': False,
+                'selection_reason': 'not_evaluated',
+                '_point_finite': point_finite,
+                '_conf_finite': conf_finite,
+                '_conf_values': conf_values,
+            }
+            frame_records.append(record)
 
+        if confidence_records:
+            sequence_median = float(np.median(confidence_records))
+            confidence_mad = float(np.median(np.abs(np.asarray(confidence_records) - sequence_median)))
+            robust_margin = max(3.0 * 1.4826 * confidence_mad,
+                                0.10 * max(abs(sequence_median), confidence_floor))
+            relative_confidence_threshold = max(confidence_floor, sequence_median - robust_margin)
+        else:
+            sequence_median = None
+            confidence_mad = None
+            relative_confidence_threshold = confidence_floor
+
+        frame_selection.update({
+            'policy': 'confidence_filter_then_2d_mask_area',
+            'sequence_median_confidence': sequence_median,
+            'sequence_mad_confidence': confidence_mad,
+            'relative_confidence_threshold': float(relative_confidence_threshold),
+        })
+
+        reliable_records = []
+        for record in frame_records:
+            median_confidence = record['median_confidence']
+            mask_area_px = record['mask_area_px']
+            point_finite = record.pop('_point_finite')
+            conf_finite = record.pop('_conf_finite')
+            conf_values = record.pop('_conf_values')
+            if mask_area_px <= 0 or median_confidence is None:
+                record['selection_reason'] = 'no_mask_or_finite_confidence_points'
+                continue
+            reliable_points = (point_finite & conf_finite
+                               & (conf_values >= relative_confidence_threshold))
+            reliable_ratio = float(np.count_nonzero(reliable_points) / mask_area_px)
+            record['reliable_point_ratio'] = reliable_ratio
+            if median_confidence < confidence_floor:
+                record['selection_reason'] = 'rejected_below_absolute_confidence_floor'
+                continue
+            if median_confidence < relative_confidence_threshold:
+                record['selection_reason'] = 'rejected_below_sequence_relative_confidence'
+                continue
+            if reliable_ratio < min_reliable_point_ratio:
+                record['selection_reason'] = 'rejected_low_reliable_point_ratio'
+                continue
+            record['reliable'] = True
+            record['selection_reason'] = 'reliable_not_selected'
+            reliable_records.append(record)
+
+        if reliable_records:
+            # Python max is stable for ties: retain the earliest listed frame on equal 2D area.
+            selected = max(reliable_records, key=lambda rec: rec['mask_area_px'])
+            optimal_frame_id = selected['frame_id']
+            selected['selection_reason'] = 'selected_largest_2d_mask_among_reliable'
+            frame_selection['selected_reason'] = 'largest_2d_mask_area_among_confidence_reliable_frames'
+            frame_selection['fallback'] = False
+        else:
+            # Confidence is present but cannot identify a reliable frame. Keep the old
+            # geometric choice as an explicit fallback and expose that it was not confidence-vetted.
+            optimal_frame_id = -1
+            max_area = 0
+            for record in frame_records:
+                area = record['surface_area_3d']
+                if area > max_area:
+                    max_area = area
+                    optimal_frame_id = record['frame_id']
+            if optimal_frame_id < 0:
+                optimal_frame_id = first_valid_frame
+                frame_selection['fallback_reason'] = (
+                    'no_reliable_confidence_frames_and_no_positive_3d_surface_area')
+            else:
+                frame_selection['fallback_reason'] = 'no_reliable_confidence_frames'
+            frame_selection['policy'] = 'confidence_unavailable_fallback_legacy_3d_surface_area'
+            frame_selection['fallback'] = True
+            frame_selection['selected_reason'] = 'fallback_legacy_3d_surface_area_unconfidence_vetted'
+            for record in frame_records:
+                if record['frame_id'] == int(optimal_frame_id):
+                    record['selection_reason'] = 'selected_fallback_legacy_3d_surface_area'
+                    break
+
+        frame_selection['selected_frame_id'] = int(optimal_frame_id)
+        frame_selection['frames'] = frame_records
+
+    motion_info['frame_selection'] = frame_selection
     return optimal_frame_id, is_dynamic, motion_info
 
 def get_walls_info(world_points, wall_masks):

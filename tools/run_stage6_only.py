@@ -16,7 +16,7 @@
 Usage:
     python tools/run_stage6_only.py --scene 7_vggt_omega
     python tools/run_stage6_only.py --missing        # 补跑所有缺 materials.json 的场景
-    python tools/run_stage6_only.py --scene 7_vggt_omega --vlm /mnt/data/lza/models/Qwen3.5-9B
+    python tools/run_stage6_only.py --scene 7_vggt_omega --vlm sensenova-6.8-flash
 """
 
 import argparse
@@ -28,7 +28,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-DEFAULT_VLM = "/mnt/data/lza/models/Qwen3.5-9B"
+DEFAULT_VLM = "sensenova-6.8-flash"
 DATA_ROOT = os.path.join(_ROOT, "output_v2")
 
 
@@ -71,12 +71,14 @@ def run_one(scene, vlm):
 
 
 def main():
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", nargs="*", default=None, help="场景目录名")
     ap.add_argument("--missing", action="store_true",
                     help="补跑 output_v2/ 下所有缺 materials.json 且有 urdf/scene.urdf 的场景")
     ap.add_argument("--vlm", default=DEFAULT_VLM)
     args = ap.parse_args()
+    args.vlm = validate_model(args.vlm or DEFAULT_MODEL)
 
     if args.missing:
         scenes = sorted(

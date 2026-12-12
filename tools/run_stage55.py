@@ -7,7 +7,7 @@
 
 用法:
   python tools/run_stage55.py --scene_dir output_v2/121_C5_CellPhone_161deg_vggt_omega \
-      [--model sensenova/sensenova-6.8-flash-lite] [--skip-agent] [--agent-timeout 1800]
+      [--model sensenova/sensenova-6.8-flash] [--skip-agent] [--agent-timeout 1800]
 
 流程:
   1. 复制 stage5 GLB → stage55_work.glb (已存在则断点续跑)
@@ -33,7 +33,7 @@ import stage55_cli as qc  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
 DEFAULT_PY = sys.executable
-DEFAULT_MODEL = "sensenova/sensenova-6.8-flash-lite"
+DEFAULT_MODEL = "sensenova/sensenova-6.8-flash"
 OPENCODE_BIN = shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
 
 

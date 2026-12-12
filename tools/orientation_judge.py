@@ -173,39 +173,24 @@ def render_pose(info, out_path, size=256):
 
 
 def vlm_pick(model, processor, path_a, path_b, path_real):
-    """三图问答: 候选A/候选B/真实帧 → 'A'/'B'/'?'。"""
-    import torch
+    """Three-image orientation question through the fixed API backend."""
+    from src.vlm_logger import vlm_inference
     prompt = (
         "第1张图(A)和第2张图(B)是同一个物体的两种不同摆放姿态的渲染图，"
         "第3张图是这个物体在真实视频中的样子。"
         "请判断哪种摆放姿态与真实照片中的姿态一致。"
         "只回答一个大写字母: A 或 B。如果两种都明显不对或无法判断，回答 ?。"
     )
-    messages = [{"role": "user", "content": [
-        {"type": "image", "image": path_a},
-        {"type": "image", "image": path_b},
-        {"type": "image", "image": path_real},
-        {"type": "text", "text": prompt},
-    ]}]
-    try:
-        inputs = processor.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True,
-            return_dict=True, return_tensors="pt", enable_thinking=False)
-    except TypeError:
-        inputs = processor.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True,
-            return_dict=True, return_tensors="pt")
-    inputs = inputs.to(model.device)
-    with torch.no_grad():
-        out = model.generate(**inputs, max_new_tokens=8, do_sample=False)
-    text = processor.batch_decode(out[:, inputs.input_ids.shape[1]:],
-                                  skip_special_tokens=True)[0].strip().upper()
+    text = vlm_inference([path_a, path_b, path_real], model, processor, prompt,
+                         max_new_tokens=8, caller="orientation_judge")
+    text = text.strip().upper()
     if text.startswith("A"):
         return "A"
     if text.startswith("B"):
         return "B"
-    return "?"
-
+    if text.startswith("?"):
+        return "?"
+    raise ValueError(f"Orientation SenseNova response did not match A/B/? schema: {text[:120]}")
 
 def find_real_crop(scene_dir, category, inst_idx):
     pats = [
@@ -219,15 +204,9 @@ def find_real_crop(scene_dir, category, inst_idx):
     return None
 
 
-def load_vlm(ckpt):
-    import torch
-    from transformers import AutoProcessor, AutoModelForImageTextToText
-    model = AutoModelForImageTextToText.from_pretrained(
-        ckpt, torch_dtype="auto", device_map="cuda:0")
-    model.eval()
-    processor = AutoProcessor.from_pretrained(ckpt)
-    return model, processor
-
+def load_vlm(ckpt=None):
+    from tools.sensenova_client import DEFAULT_MODEL, get_sensenova_client, validate_model
+    return get_sensenova_client(validate_model(ckpt or DEFAULT_MODEL)), None
 
 def judge_scene(D, model, processor, apply=False, no_vlm=False):
     """对单个场景做尺度回退 + 倒置判定。返回 report dict。"""
@@ -323,7 +302,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene_dir", required=True, nargs="+",
                     help="一个或多个场景目录 (VLM 只加载一次)")
-    ap.add_argument("--vlm_checkpoint", default="/mnt/data/lza/models/Qwen3.5-9B")
+    ap.add_argument("--vlm_checkpoint", default="sensenova-6.8-flash")
     ap.add_argument("--apply", action="store_true", help="写回 pkl 并重导 GLB")
     ap.add_argument("--no_vlm", action="store_true", help="只做尺度先验回退, 不做 VLM 判定")
     args = ap.parse_args()

@@ -77,6 +77,7 @@ def _scale_gate_instance(category, inst_idx, instance_result, mask,
                   f"保留 SAM3D mesh", flush=True)
             return instance_result, entry
         replacement = build_static_instance(tm, category, inst_idx)
+        replacement["sam3d_candidate"] = instance_result
         replacement["mesh_source"] = "pointcloud_scale_gate"  # 区分于常规静态路径
         replacement["scale_gate"] = entry                     # 标记随实例走, 供父进程落盘
         entry["action"] = "replaced_with_pointcloud"

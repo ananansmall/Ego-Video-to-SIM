@@ -531,8 +531,7 @@ def run_stage3_7_pick_place(output_path, all_masks=None, world_points=None,
                 vlm_items = vlm_detect_interactions(
                     _frames, frame_ratio=frame_ratio, verbose=True)
         except Exception as _e:
-            print(f"   ⚠️ [Stage 3.7] VLM 交互判断失败 ({type(_e).__name__}: "
-                  f"{_e}), 退化为纯几何判据", flush=True)
+            raise RuntimeError(f"Stage3.7 SenseNova interaction request failed: {_e}") from _e
 
     info = compute_dynamic_info(all_masks, world_points, frame_ratio)
     interactions = []
@@ -596,8 +595,7 @@ def run_stage3_7_pick_place(output_path, all_masks=None, world_points=None,
             interactions = postprocess_interactions(
                 interactions, frame_ratio, n_frames_rgb)
         except Exception as _e:
-            print(f"   ⚠️ [Stage 3.7] VLM 融合失败 ({type(_e).__name__}: {_e}), "
-                  f"沿用纯几何结果", flush=True)
+            raise RuntimeError(f"Stage3.7 VLM interaction fusion failed: {_e}") from _e
 
     result = {
         'frame_ratio': frame_ratio,

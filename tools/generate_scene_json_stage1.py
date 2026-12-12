@@ -39,12 +39,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import torch
 from PIL import Image
 try:
-    from transformers import AutoModelForVision2Seq, AutoProcessor
-except ImportError:
-    from transformers import AutoModelForImageTextToText as AutoModelForVision2Seq
-    from transformers import AutoProcessor
-
-try:
     from transformers import CLIPProcessor, CLIPModel
     CLIP_AVAILABLE = True
 except ImportError:
@@ -55,6 +49,9 @@ from src.utils import load_video_frames
 from src.vggt_predict import vggt_predict
 from src.sg_deduplication import UnionFind
 from src.vlm_logger import vlm_inference, set_vlm_log_dir
+from tools.sensenova_client import (DEFAULT_MODEL as API_VLM_MODEL,
+                                    SenseNovaAPIError, get_sensenova_client,
+                                    validate_model)
 
 # ============================================================
 # 常量定义
@@ -171,9 +168,9 @@ SYNONYM_MAP = {
 #      硬编码兜底。改为把背景结构显式列出。
 #   ③ 旧版没有合并规则, 盆栽+盆、杯+液体常被拆成两个实例。补一条, 并明确
 #      "容器内的物体是独立实例", 避免反向误合并。
-VLM_DETECT_PROMPT = """List all visible objects in this image. Output JSON only.
+VLM_DETECT_PROMPT = """List the visible physical objects by category and count. Output JSON only, with only name and count for each entry.
 
-{{"objects": [{{"name": "<noun>", "count": 1}}, {{"name": "<noun>", "count": 2}}]}}
+{"objects": [{"name": "<noun>", "count": 1}, {"name": "<noun>", "count": 2}]}
 
 Rules:
 - "name" MUST be a simple singular English noun in lowercase, no articles
@@ -183,36 +180,30 @@ Rules:
   Never output a name that is a generic word such as "object", "thing", "item".
 - "count" = how many separate physical instances of this type are visible.
   Count carefully: identical-looking small objects must each be counted
-  (e.g. 8 chess pieces -> {{"name": "chess piece", "count": 8}}).
+  (e.g. 8 chess pieces -> {"name": "chess piece", "count": 8}).
 - Report each object TYPE once, together with its instance count.
 - For thin tall cylinders prefer "bottle" over "cup" (cup is short and wide).
 - Merge into one entry only when physically inseparable: a plant with its pot,
   a cup with the liquid inside it.
   Objects stored inside an open container are SEPARATE entries.
 - Ignore: hands, body parts, walls, floors, ceilings, wall outlets, sockets,
-  light switches.
+  light switches. Include any recognizable object held or partly occluded by a hand.
 - Table / desk / counter surfaces ARE objects — report them as "table",
-  "desk" or "counter". They are the support surface everything else rests on,
-  so they must NOT be treated as background.
-  (实测 weixin_195833_224: 旧版把白桌面当背景丢掉, 导致唯一的物体悬空在
-  空场景里, 只能贴到虚拟 z=0。)
+  "desk" or "counter".
 
 Output JSON:"""
 
 
 # ============================================================
-# API 模式: 用 opencode 的视觉模型替代本地 Qwen3.5-9B
+# API mode: SenseNova 6.8 is the only generative VLM backend
 # ============================================================
 # 实测对比 (weixin_195833_224, 手持小物体 + 纯白背景):
-#   本地 Qwen3.5-9B + 旧 prompt → earbud case / eraser / object / stone
+#   Existing prompts/schema are sent unchanged through the SenseNova API
 #                                 (3 个是从白背景幻觉出来的, object 是占位符污染)
 #   6.8 + 新 prompt             → {"objects":[{"name":"button","count":1}]}
 #                                 (干净, 简单名词, 带数量)
 # 强视觉模型对"大面积纯色背景 + 小物体"这类场景明显更稳, 不会凭空造物体。
-API_VLM_MODEL = os.environ.get("RAS_STAGE1_VLM_MODEL",
-                               "sensenova/sensenova-6.8-flash-lite")
-USE_API_VLM = os.environ.get("RAS_STAGE1_USE_API", "0") == "1"
-OPENCODE_BIN = shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
+USE_API_VLM = True  # all generative VLM calls use the fixed SenseNova endpoint
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -241,42 +232,12 @@ def _parse_batch_detect(raw, n):
 
 
 def vlm_inference_api(image_path, prompt, model=None, timeout=420):
-    """用 opencode 调视觉模型做一次检测。
-
-    关键: cwd 必须是项目根、图片路径必须是项目内路径。
-    实测把图拷到 /tmp 并用它当 cwd 时, opencode 报
-        permission requested: external_directory (/tmp/*); auto-rejecting
-    然后静默返回空 —— 表现为"检测失败", 但看不出原因。
-
-    Returns:
-        模型原始输出文本; 失败返回空串 (由调用方回退到本地模型)。
-    """
-    model = model or API_VLM_MODEL
-    if not os.path.isfile(image_path) or not os.path.exists(OPENCODE_BIN):
-        return ""
-    cfg = {"$schema": "https://opencode.ai/config.json",
-           "permission": {"edit": "deny", "bash": {"*": "allow"},
-                          "webfetch": "deny"}}
-    try:
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(cfg, f)
-            cfg_path = f.name
-        env = dict(os.environ)
-        env["OPENCODE_CONFIG"] = cfg_path
-        rel = os.path.relpath(os.path.abspath(image_path), PROJECT_ROOT)
-        cmd = [OPENCODE_BIN, "run", "--model", model,
-               "Read the image at %s, then follow these instructions.\n\n%s"
-               % (rel, prompt)]
-        proc = subprocess.run(cmd, cwd=PROJECT_ROOT, env=env,
-                              capture_output=True, text=True, timeout=timeout)
-        return (proc.stdout or "").strip()
-    except Exception:
-        return ""
-    finally:
-        try:
-            os.unlink(cfg_path)
-        except Exception:
-            pass
+    """Directly query SenseNova 6.8 with one or more image paths."""
+    client = get_sensenova_client(validate_model(model))
+    client.timeout = max(float(client.timeout), float(timeout))
+    images = image_path if isinstance(image_path, (list, tuple)) else [image_path]
+    return vlm_inference(images, client, None, prompt, max_new_tokens=4096,
+                         caller="stage1_detect")
 
 
 # ============================================================
@@ -1162,6 +1123,8 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
     # prompt 让它逐个读。BATCH=5 时 10 帧从 10 次降到 2 次。
     # 输出格式相应改成按帧索引分组的 JSON, 解析后拆回逐帧结果 —— 下游看到的
     # 数据结构和逐帧版完全一致。
+    if os.environ.get("RAS_STAGE1_LOCAL_PORT"):
+        raise RuntimeError("RAS_STAGE1_LOCAL_PORT is disabled; the pipeline accepts SenseNova 6.8 only")
     _BATCH = int(os.environ.get("STAGE1_VLM_BATCH", "5"))
     _batches = [frame_paths_with_indices[i:i + _BATCH]
                 for i in range(0, len(frame_paths_with_indices), _BATCH)]
@@ -1185,14 +1148,15 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                        f"- Simple singular English nouns, lowercase\n"
                        f"- Ignore: hands, body parts, walls, floors, ceilings\n"
                        f"- List each object type once\n")
-                _raw = vlm_inference_api(_batch[0][1], _bp)
+                _raw = vlm_inference_api([p for _, p in _batch], _bp)
                 _texts = _parse_batch_detect(_raw, len(_batch))
                 if _raw and _texts is None:
                     print("(批量解析失败, 退回逐帧) ", end="", flush=True)
                     _texts = None
+        except SenseNovaAPIError as _e:
+            raise RuntimeError(f"Stage1 SenseNova batch request failed: {_e}") from _e
         except Exception as _e:
-            print(f"(批量异常 {type(_e).__name__}, 退回逐帧) ", end="", flush=True)
-            _texts = None
+            raise RuntimeError(f"Stage1 batch response could not be processed: {_e}") from _e
 
         for _j, (vid_idx, frame_path) in enumerate(_batch):
             try:
@@ -1203,19 +1167,13 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                     elapsed = 0.0
                 elif USE_API_VLM:
                     output_text = vlm_inference_api(frame_path, VLM_DETECT_PROMPT)
-                    if not output_text:
-                        print("(API失败, 回退本地VLM) ", end="", flush=True)
-                        output_text = vlm_inference(
-                            image, model, processor, VLM_DETECT_PROMPT,
-                            max_new_tokens=1024, caller="stage1_detect")
                 else:
-                    output_text = vlm_inference(image, model, processor, VLM_DETECT_PROMPT, max_new_tokens=1024, caller="stage1_detect")
+                    raise RuntimeError("Stage1 generative VLM is disabled; no local fallback is permitted")
                 elapsed = time.time() - start_time
 
                 json_str = _extract_json_from_text(output_text)
                 if json_str is None:
-                    print(f"❌ 帧#{vid_idx} 无法提取JSON ({elapsed:.1f}s)")
-                    continue
+                    raise ValueError(f"Stage1 SenseNova response did not match the existing JSON schema for frame {vid_idx}")
 
                 try:
                     result = json.loads(json_str)
@@ -1230,14 +1188,13 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                         print(f"      ⚠️  原始错误: {str(e1)[:200]}", flush=True)
                         print(f"      ⚠️  修复后错误: {str(e2)[:200]}", flush=True)
                         print(f"      📝 VLM完整输出:\n{output_text}", flush=True)
-                        continue
+                        raise ValueError(f"Stage1 SenseNova returned invalid JSON for frame {vid_idx}") from e2
     
                 if isinstance(result, list):
                     objects = result
                 else:
                     objects = result.get("objects", result.get("detections", []))
     
-                img_w, img_h = image.size
                 for obj in objects:
                     if not isinstance(obj, dict):
                         continue
@@ -1252,9 +1209,6 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                         obj["center_x"] = (int(bbox[0]) + int(bbox[2])) // 2
                         obj["center_y"] = (int(bbox[1]) + int(bbox[3])) // 2
                         obj["bbox"] = [int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])]
-                    if "center_x" not in obj or "center_y" not in obj:
-                        obj["center_x"] = img_w // 2
-                        obj["center_y"] = img_h // 2
     
                 valid_objects = [obj for obj in objects if "name" in obj]
                 total_objects += len(valid_objects)
@@ -1267,6 +1221,8 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                 obj_names = [obj["name"] for obj in valid_objects]
                 print(f"✅ {len(valid_objects)}个: {', '.join(obj_names)} ({elapsed:.1f}s)", flush=True)
     
+            except (SenseNovaAPIError, ValueError) as e:
+                raise RuntimeError(f"Stage1 SenseNova/schema failure for frame {vid_idx}: {e}") from e
             except Exception as e:
                 print(f"❌ 错误: {e}", flush=True)
     unique_main = set()
@@ -1334,7 +1290,6 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                 else:
                     objects = result.get("objects", result.get("detections", []))
 
-                img_w, img_h = image.size
                 for obj in objects:
                     if not isinstance(obj, dict):
                         continue
@@ -1349,9 +1304,6 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                         obj["center_x"] = (int(bbox[0]) + int(bbox[2])) // 2
                         obj["center_y"] = (int(bbox[1]) + int(bbox[3])) // 2
                         obj["bbox"] = [int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])]
-                    if "center_x" not in obj or "center_y" not in obj:
-                        obj["center_x"] = img_w // 2
-                        obj["center_y"] = img_h // 2
 
                 valid_objects = [obj for obj in objects if "name" in obj]
                 aux_total += len(valid_objects)
@@ -1363,6 +1315,8 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
 
                 obj_names = [obj["name"] for obj in valid_objects]
                 print(f"✅ {len(valid_objects)}个: {', '.join(obj_names)} ({elapsed:.1f}s)", flush=True)
+            except (SenseNovaAPIError, ValueError) as e:
+                raise RuntimeError(f"Stage1 SenseNova/schema failure for frame {vid_idx}: {e}") from e
             except Exception as e:
                 print(f"❌ 错误: {e}", flush=True)
 
@@ -1435,7 +1389,7 @@ def build_object_instances(all_detections, vggt_results, total_video_frames=0,
     # 内参对应的是 VGGT 帧像素, 两个空间不缩放会整体错位。
     _uv_scale = None
     if keyframe_size:
-        _Hv, _Wv = world_points.shape[0], world_points.shape[1]
+        _Hv, _Wv = world_points.shape[1:3]
         _Wo, _Ho = keyframe_size
         if _Wo > 0 and _Ho > 0:
             _uv_scale = (_Wv / _Wo, _Hv / _Ho)
@@ -1465,26 +1419,31 @@ def build_object_instances(all_detections, vggt_results, total_video_frames=0,
         ext_frame = extrinsics[frame_idx]
 
         for obj in detection["objects"]:
-            center_x = obj.get("center_x", 0)
-            center_y = obj.get("center_y", 0)
+            center_x = obj.get("center_x")
+            center_y = obj.get("center_y")
             # 检测框中心是"原分辨率关键帧"像素 (VLM 看的是原图), 而 intrinsic
             # 是 VGGT 预处理帧的 —— 不缩放射线会偏离数倍 (实测 1920x1080 关键帧
             # vs 688x384 VGGT 帧, 图像中心被算成 ~50° 偏轴)。
-            if _uv_scale:
-                center_x = center_x * _uv_scale[0]
-                center_y = center_y * _uv_scale[1]
+            # Count-only detections have no image location to project.
+            centroid = None
+            if center_x is not None and center_y is not None:
+                if _uv_scale:
+                    center_x = center_x * _uv_scale[0]
+                    center_y = center_y * _uv_scale[1]
 
-            centroid = pixel_to_3d_position(
-                center_x, center_y,
-                ext_frame, intrinsic,
-                wp_frame, wpc_frame
-            )
+                centroid = pixel_to_3d_position(
+                    center_x, center_y,
+                    ext_frame, intrinsic,
+                    wp_frame, wpc_frame
+                )
 
             if centroid is not None:
                 success_count += 1
 
             object_instances.append({
                 "frame_idx": frame_idx,
+                "source_frame": detection["frame_idx"],
+                "bbox": obj.get("bbox"),
                 "name": obj["name"],
                 "description": obj.get("description", ""),
                 "center_x": center_x,
@@ -1548,7 +1507,24 @@ def _vote_canonical_name(candidate_names, exclude=FILTER_CATEGORIES):
     return counts.most_common(1)[0][0]
 
 
-def _merge_objects_by_position_with_voting(unique_objects, centroid_dist_thre):
+def _boxes_by_frame(instances):
+    frames = defaultdict(list)
+    for inst in instances:
+        box = inst.get("bbox")
+        if box is not None and len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+            frames[inst.get("source_frame", inst["frame_idx"])].append(box)
+    return frames
+
+
+def _separate_in_shared_frame(a, b):
+    for frame in a.keys() & b.keys():
+        if all(x[2] <= y[0] or y[2] <= x[0] or x[3] <= y[1] or y[3] <= x[1]
+               for x in a[frame] for y in b[frame]):
+            return True
+    return False
+
+
+def _merge_objects_by_position_with_voting(unique_objects, centroid_dist_thre, frame_boxes=None):
     """
     T2: 同 3D 位置组内多候选名 → 频次投票合并成一物一类
 
@@ -1590,6 +1566,8 @@ def _merge_objects_by_position_with_voting(unique_objects, centroid_dist_thre):
                 if c_j is None:
                     continue
                 if np.linalg.norm(c_i - np.asarray(c_j, dtype=float)) <= centroid_dist_thre:
+                    if frame_boxes and any(_separate_in_shared_frame(frame_boxes[k], frame_boxes[j]) for k in group):
+                        continue
                     group.append(j)
                     used[j] = True
         groups.append(group)
@@ -1699,6 +1677,8 @@ def deduplicate_objects(object_instances, centroid_dist_thre=CENTROID_DIST_THRES
                     keep, remove = name_i, name_j
                 else:
                     keep, remove = name_j, name_i
+                if _separate_in_shared_frame(_boxes_by_frame(name_groups[keep]), _boxes_by_frame(name_groups[remove])):
+                    continue
                 name_groups[keep].extend(name_groups.pop(remove))
                 print(f"   🔄 '{remove}' → '{keep}' (合并 {len(name_groups[keep])} 个实例)", flush=True)
     else:
@@ -1732,7 +1712,7 @@ def deduplicate_objects(object_instances, centroid_dist_thre=CENTROID_DIST_THRES
     # 消除"一物多类" (实测一个黑方块被 10 帧叫出 10 个名字 → 10 个类别)。
     n_before_position_merge = len(unique_objects)
     unique_objects = _merge_objects_by_position_with_voting(
-        unique_objects, centroid_dist_thre
+        unique_objects, centroid_dist_thre, [_boxes_by_frame(group) for group in name_groups.values()]
     )
     if len(unique_objects) < n_before_position_merge:
         print(f"   🗳️  3D位置聚合+命名投票: {n_before_position_merge} 类 → "
@@ -2057,10 +2037,8 @@ def supplementary_detect_from_pointcloud(vggt_results, unique_objects,
 
             output_text = vlm_inference(cropped, model, processor, SUPPLEMENTARY_VLM_PROMPT, max_new_tokens=256)
             json_str = _extract_json_from_text(output_text)
-
             if json_str is None:
-                print(f"      ⚠️  VLM输出无法解析: {output_text[:80]}", flush=True)
-                continue
+                raise ValueError("Stage1 supplementary SenseNova response did not match the existing JSON schema")
 
             result = json.loads(json_str)
             obj_name = result.get("name", "none") if isinstance(result, dict) else "none"
@@ -2089,8 +2067,10 @@ def supplementary_detect_from_pointcloud(vggt_results, unique_objects,
             print(f"      ✅ 新发现: {std_name} (体积={cluster['volume']:.3f}, "
                   f"点数={cluster['point_count']})", flush=True)
 
+        except (SenseNovaAPIError, ValueError) as e:
+            raise RuntimeError(f"Stage1 supplementary SenseNova/schema failure at frame {vid_idx}: {e}") from e
         except Exception as e:
-            print(f"      ❌ VLM识别失败: {e}", flush=True)
+            raise RuntimeError(f"Stage1 supplementary processing failed at frame {vid_idx}: {e}") from e
 
     if new_objects:
         print(f"\n   🎉 补充检测发现 {len(new_objects)} 个新物体:", flush=True)
@@ -2592,12 +2572,8 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
             elapsed = time.time() - start_time
 
             json_str = _extract_json_from_text(output_text)
-
             if json_str is None:
-                print(f"❌ 无法提取JSON ({elapsed:.1f}s)")
-                print(f"      📝 VLM原始输出 (前300字符): {output_text[:300]}", flush=True)
-                continue
-
+                raise ValueError(f"Stage1 relation response did not match the existing JSON schema for frame {vid_idx}")
             try:
                 result = json.loads(json_str)
             except json.JSONDecodeError as e1:
@@ -2605,15 +2581,11 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
                 try:
                     result = json.loads(json_str_fixed)
                 except json.JSONDecodeError as e2:
-                    print(f"❌ JSON解析失败 ({elapsed:.1f}s)")
-                    print(f"      🔍 提取的JSON字符串 (前500字符): {json_str[:500]}", flush=True)
-                    print(f"      🔧 修复后JSON (前500字符): {json_str_fixed[:500]}", flush=True)
-                    print(f"      ⚠️  原始错误: {str(e1)[:200]}", flush=True)
-                    print(f"      ⚠️  修复后错误: {str(e2)[:200]}", flush=True)
-                    print(f"      📝 VLM完整输出:\n{output_text}", flush=True)
-                    continue
+                    raise ValueError(f"Stage1 relation response contained invalid JSON for frame {vid_idx}") from e2
 
             raw_rels = result.get("relationships", {})
+            if not isinstance(raw_rels, (dict, list)) or not raw_rels:
+                raise ValueError(f"Stage1 relation response omitted relationships for frame {vid_idx}")
 
             if isinstance(raw_rels, dict):
                 frame_corrected = _post_process_relationships(raw_rels, frame_objects)
@@ -2639,6 +2611,8 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
                 else:
                     print(f"❌ 无法从list格式中提取关系 ({elapsed:.1f}s)", flush=True)
 
+        except (SenseNovaAPIError, ValueError) as e:
+            raise RuntimeError(f"Stage1 relation SenseNova/schema failure for frame {vid_idx}: {e}") from e
         except Exception as e:
             print(f"❌ 错误: {e}", flush=True)
 
@@ -2760,89 +2734,13 @@ def generate_scene_json(category_registry, output_path):
 
 _VLM_CACHE = {}
 
-def load_vlm_model(checkpoint_path):
-    ck = os.path.abspath(checkpoint_path or "")
-    if ck in _VLM_CACHE:
-        print(f"   ♻️ VLM 复用进程内缓存: {ck}", flush=True)
-        return _VLM_CACHE[ck]
-    """
-    加载VLM模型和处理器
-
-    支持的模型:
-      - Qwen3.5/Qwen3.6-27B-FP8 (AutoModelForImageTextToText)
-      - Qwen2.5-VL/Qwen3-VL 系列
-      - 通用 AutoModelForCausalLM 兜底
-
-    进程内单例: 同一 checkpoint 重复调用直接返回缓存 (实测一次加载 3~6 分钟,
-    管线里 Stage1/2.5/3.5/6 各自调用 —— 不缓存则每阶段多烧一次加载)。
-
-    FP8 量化模型由 transformers >= 4.45 自动识别 (config.json 含 quantization_config)
-
-    参数:
-        checkpoint_path: 模型权重路径
-    返回:
-        (model, processor)
-    """
-    print(f"📦 加载 VLM 模型: {checkpoint_path}", flush=True)
-    print(f"   路径存在: {os.path.exists(checkpoint_path)}", flush=True)
-
-    print("   [1/2] 加载 Processor...", flush=True)
-    processor = AutoProcessor.from_pretrained(checkpoint_path, trust_remote_code=True)
-
-    print("   [2/2] 加载 Model...", flush=True)
-    arch = ""
-    try:
-        from transformers import AutoConfig
-        cfg = AutoConfig.from_pretrained(checkpoint_path, trust_remote_code=True)
-        arch = "/".join(cfg.architectures) if cfg.architectures else ""
-        print(f"   架构: {arch}", flush=True)
-    except Exception as e:
-        print(f"   ⚠️ 读取 config 失败: {e}", flush=True)
-
-    ModelClass = None
-    if "ConditionalGeneration" in arch or "ForVision2Seq" in arch or "ForImageTextToText" in arch:
-        try:
-            from transformers import AutoModelForImageTextToText
-            ModelClass = AutoModelForImageTextToText
-            print(f"   使用 AutoModelForImageTextToText", flush=True)
-        except ImportError:
-            pass
-    if ModelClass is None:
-        try:
-            from transformers import AutoModelForVision2Seq
-            ModelClass = AutoModelForVision2Seq
-            print(f"   使用 AutoModelForVision2Seq (兼容旧版)", flush=True)
-        except ImportError:
-            pass
-    if ModelClass is None:
-        from transformers import AutoModelForCausalLM
-        ModelClass = AutoModelForCausalLM
-        print(f"   兜底使用 AutoModelForCausalLM", flush=True)
-
-    if torch.cuda.is_available():
-        gpu_total = torch.cuda.get_device_properties(0).total_memory / 1024**3
-        gpu_budget = int(gpu_total * 0.85)
-        max_memory_map = {0: f"{gpu_budget}GiB", "cpu": "200GiB"}
-        print(f"   GPU 显存: {gpu_total:.1f} GiB, 分配: {gpu_budget} GiB (留15%给激活值)", flush=True)
-    else:
-        max_memory_map = {"cpu": "200GiB"}
-        print(f"   ⚠️  无 GPU, 全部加载到 CPU (推理会很慢)", flush=True)
-
-    os.makedirs("/tmp/vlm_offload", exist_ok=True)
-    model = ModelClass.from_pretrained(
-        checkpoint_path,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
-        trust_remote_code=True,
-        max_memory=max_memory_map,
-        offload_folder="/tmp/vlm_offload",
-        offload_state_dict=True,
-    )
-    model.eval()
-
-    print(f"✅ 模型加载完成! 设备: {model.device}", flush=True)
-    _VLM_CACHE[ck] = (model, processor)
-    return model, processor
+def load_vlm_model(checkpoint_path=None):
+    """Compatibility wrapper returning the fixed API client and no local processor."""
+    model_id = validate_model(checkpoint_path)
+    if model_id not in _VLM_CACHE:
+        _VLM_CACHE[model_id] = (get_sensenova_client(model_id), None)
+        print(f"☁️ VLM backend: SenseNova API ({model_id})", flush=True)
+    return _VLM_CACHE[model_id]
 
 
 # ============================================================
@@ -2855,8 +2753,8 @@ def main():
     parser.add_argument('--input_video', type=str, required=True, help='输入视频路径')
     parser.add_argument('--output_json', type=str, default=None, help='输出 JSON 路径')
     parser.add_argument('--output_dir', type=str, default=None, help='输出目录 (保存关键帧和元数据, 默认与output_json同目录)')
-    parser.add_argument('--vlm_checkpoint', type=str, default=None, help='主VLM 模型路径 (快速模型, 用于检测)')
-    parser.add_argument('--vlm_checkpoint_aux', type=str, default=None, help='辅助VLM模型路径 (高精度模型, 如32B, 用于主模型漏检物体补全, 可选)')
+    parser.add_argument('--vlm_checkpoint', type=str, default=None, help='固定 SenseNova VLM 模型 (sensenova-6.8-flash)')
+    parser.add_argument('--vlm_checkpoint_aux', type=str, default=None, help='兼容参数；只接受 sensenova-6.8-flash')
     parser.add_argument('--max_frames', type=int, default=12, help='贪心采样关键帧数 (默认12, 提高视角覆盖度)')
     parser.add_argument('--vggt_max_frames', type=int, default=120, help='VGGT 3D重建最大帧数 (默认120, 室内场景足够且提速25%)')
     # 临时帧目录按 PID 隔离: 硬编码路径在多进程并发(如双卡并行跑不同场景)时会被
@@ -2872,16 +2770,12 @@ def main():
     parser.add_argument('--enable_multi_vlm', action='store_true', default=False, help='启用多VLM联合检测 (主+辅模型, 需要同时设置vlm_checkpoint_aux)')
     parser.add_argument('--aux_min_object_threshold', type=int, default=8, help='主模型检测物体数<该值时触发辅助VLM补全 (默认8)')
     parser.add_argument('--use_api_vlm', action='store_true', default=False,
-                        help='用 opencode 的视觉模型做第一次检测 (替代本地 Qwen3.5-9B)。'
-                             '模型可用环境变量 RAS_STAGE1_VLM_MODEL 覆盖; '
-                             'API 失败会自动回退本地模型。')
+                        help='Deprecated compatibility flag; Stage1 always uses SenseNova sensenova-6.8-flash.')
 
     args = parser.parse_args()
     # 命令行开关优先于环境变量
-    if getattr(args, 'use_api_vlm', False):
-        globals()['USE_API_VLM'] = True
-    if getattr(args, 'stage1_vlm_model', None):
-        globals()['API_VLM_MODEL'] = args.stage1_vlm_model
+    # Compatibility flag is accepted; SenseNova 6.8 is always the only VLM backend.
+    globals()['USE_API_VLM'] = True
 
     if args.no_supplementary_detect:
         args.supplementary_detect = False
@@ -2892,58 +2786,15 @@ def main():
 
     if args.output_dir is None:
         args.output_dir = os.path.dirname(os.path.abspath(args.output_json))
+    set_vlm_log_dir(args.output_dir)
 
     if args.vlm_checkpoint is None:
-        candidates_fast = [
-            "/mnt/data/lza/models/Qwen3.5-9B",
-            "/mnt/data/lza/models/Qwen3.5-7B",
-        ]
-        for cand in candidates_fast:
-            if os.path.exists(cand):
-                args.vlm_checkpoint = cand
-                print(f"   ✅ 默认使用快速模型: {cand} (~18GB, 全部加载到GPU, 推理快)", flush=True)
-                break
-
-        if args.vlm_checkpoint is None:
-            candidates_high_precision = [
-                "/mnt/data/lza/models/Qwen3.6-27B-FP8",
-                "/mnt/data/lza/models/Qwen3.5-32B",
-                "/mnt/data/lza/models/Qwen2.5-VL-32B-Instruct",
-                "/mnt/data/lza/models/Qwen3-32B",
-                "/mnt/data/lza/models/models--Qwen--Qwen2.5-VL-32B-Instruct",
-            ]
-            for cand in candidates_high_precision:
-                if os.path.exists(cand):
-                    args.vlm_checkpoint = cand
-                    print(f"   ⚠️  9B不可用, 改用高精度模型: {cand} (可能需CPU offload, 速度较慢)", flush=True)
-                    break
-
-        if args.vlm_checkpoint is None:
-            fallback = "/mnt/data/lza/models/models--Qwen--Qwen2.5-VL-3B-Instruct"
-            if os.path.exists(fallback):
-                snapshots_dir = os.path.join(fallback, "snapshots")
-                if os.path.exists(snapshots_dir):
-                    snapshots = [d for d in os.listdir(snapshots_dir) if os.path.isdir(os.path.join(snapshots_dir, d))]
-                    if snapshots:
-                        args.vlm_checkpoint = os.path.join(snapshots_dir, snapshots[0])
-                        print(f"   ⚠️  9B/高精度都不可用，回退到 3B: {args.vlm_checkpoint}", flush=True)
-
-    if args.vlm_checkpoint is None:
-        print("❌ 错误: 未找到 VLM 模型", flush=True)
-        return
-
-    if args.vlm_checkpoint_aux is None:
-        if "9b" in args.vlm_checkpoint.lower() or "7b" in args.vlm_checkpoint.lower() or "3b" in args.vlm_checkpoint.lower():
-            aux_candidates = [
-                "/mnt/data/lza/models/Qwen3.6-27B-FP8",
-                "/mnt/data/lza/models/Qwen3.5-32B",
-                "/mnt/data/lza/models/Qwen2.5-VL-32B-Instruct",
-            ]
-            for cand in aux_candidates:
-                if cand != args.vlm_checkpoint and os.path.exists(cand):
-                    args.vlm_checkpoint_aux = cand
-                    print(f"   💡 主VLM较小, 已配高精度辅助: {cand} (需 --enable_multi_vlm 触发)", flush=True)
-                    break
+        args.vlm_checkpoint = API_VLM_MODEL
+    args.vlm_checkpoint = validate_model(args.vlm_checkpoint)
+    if args.vlm_checkpoint_aux is not None:
+        args.vlm_checkpoint_aux = validate_model(args.vlm_checkpoint_aux)
+    if args.enable_multi_vlm:
+        raise RuntimeError("Multi-model VLM mode is disabled; use the single SenseNova 6.8 backend")
 
     print("=" * 70, flush=True)
     print("🚀 ReplicateAnyScene Stage 2: VGGT引导的智能物体发现", flush=True)
@@ -3011,6 +2862,8 @@ def main():
             keyframe_indices = _mapped
 
         # Step 2: 提取关键帧
+        # Always query the original start image alongside the coverage-selected views.
+        keyframe_indices = sorted({0, *keyframe_indices})
         frame_paths_with_indices = extract_specific_frames(
             args.input_video, keyframe_indices, args.temp_dir
         )

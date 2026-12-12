@@ -9,14 +9,14 @@ Stage 6.1: URDF 生成 + SAPIEN 物理仿真
     python src/stage61_urdf_generator.py \\
         --glb output_v2/2chair-bottle_vggt_omega/final_scene_stage5.glb \\
         --output_dir output_v2/2chair-bottle_vggt_omega \\
-        --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B \\
+        --vlm_checkpoint sensenova-6.8-flash \\
         --validate
 
     # 跳过 SAPIEN 验证:
     python src/stage61_urdf_generator.py \\
         --glb output_v2/2chair-bottle_vggt_omega/final_scene_stage5.glb \\
         --output_dir output_v2/2chair-bottle_vggt_omega \\
-        --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B \\
+        --vlm_checkpoint sensenova-6.8-flash \\
         --no_validate
 """
 
@@ -774,7 +774,7 @@ def run_stage61(
     output_dir: str,
     vlm_checkpoint: str,
     validate: bool = False,
-    vlm_backend: str = "qwen",
+    vlm_backend: str = "sensenova",
     vlm_model: str = None,
 ):
     """Stage 6.1 完整流程。
@@ -782,10 +782,10 @@ def run_stage61(
     Args:
         glb_path: final_scene_stage5.glb 路径
         output_dir: 输出目录
-        vlm_checkpoint: Qwen VLM 模型路径 (vlm_backend="qwen" 时使用)
+        vlm_checkpoint: 固定 SenseNova VLM 模型 ID
         validate: 是否执行 SAPIEN 验证
-        vlm_backend: "qwen"(本地) 或 "sensenova"(云端 OpenAI 兼容接口)
-        vlm_model: sensenova 后端使用的模型名, 默认 sensenova-6.8-flash-lite
+        vlm_backend: "sensenova" (固定云端 API)
+        vlm_model: sensenova 后端使用的模型名, 固定 sensenova-6.8-flash
     """
     logger.info("=" * 60)
     logger.info("Stage 6.1: URDF Generation + SAPIEN Validation")
@@ -801,16 +801,14 @@ def run_stage61(
 
     # ── Step 0: 初始化 ──
     logger.info("\n=== Step 0: Initializing ===")
-    if vlm_backend == "sensenova":
-        from tools.sensenova_client import SenseNovaClient
-        _model = vlm_model or "sensenova-6.8-flash-lite"
-        qwen_client = SenseNovaClient(model=_model)
-        logger.info(f"VLM 后端: SenseNova ({_model})")
-    else:
-        qwen_client = QwenClient(vlm_checkpoint=vlm_checkpoint)
-        logger.info(f"VLM 后端: 本地 Qwen ({vlm_checkpoint})")
+    from tools.sensenova_client import DEFAULT_MODEL, get_sensenova_client, validate_model
+    if vlm_backend != "sensenova":
+        raise ValueError("Local Qwen VLM is disabled; Stage6.1 requires SenseNova 6.8")
+    _model = validate_model(vlm_model or vlm_checkpoint or DEFAULT_MODEL)
+    qwen_client = QwenClient(vlm_checkpoint=_model)
+    logger.info(f"VLM backend: SenseNova ({_model})")
     report["vlm_backend"] = vlm_backend
-    report["vlm_model"] = (vlm_model or "sensenova-6.8-flash-lite") \
+    report["vlm_model"] = (vlm_model or "sensenova-6.8-flash") \
         if vlm_backend == "sensenova" else vlm_checkpoint
     urdf_generator = URDFGenerator(
         gpt_client=qwen_client,
@@ -901,13 +899,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Stage 6.1: URDF Generation + SAPIEN Validation")
     parser.add_argument("--glb", required=True, help="Path to final_scene_stage5.glb")
     parser.add_argument("--output_dir", required=True, help="Output directory")
-    parser.add_argument("--vlm_checkpoint", default="/mnt/data/lza/models/Qwen3.5-9B",
-                        help="本地 Qwen VLM 模型路径 (--vlm_backend qwen 时使用)")
-    parser.add_argument("--vlm_backend", default="qwen", choices=["qwen", "sensenova"],
-                        help="VLM 后端: qwen=本地 Qwen(默认, 离线); "
-                             "sensenova=云端 SenseNova (OpenAI 兼容, 需网络与额度)")
+    parser.add_argument("--vlm_checkpoint", default="sensenova-6.8-flash",
+                        help="兼容参数，固定 sensenova-6.8-flash")
+    parser.add_argument("--vlm_backend", default="sensenova", choices=["sensenova"],
+                        help="固定云端 SenseNova 6.8 后端")
     parser.add_argument("--vlm_model", default=None,
-                        help="sensenova 后端模型名, 默认 sensenova-6.8-flash-lite")
+                        help="模型必须是 sensenova-6.8-flash")
     parser.add_argument("--validate", action="store_true",
                         help="Run SAPIEN validation after URDF generation")
     parser.add_argument("--no_validate", action="store_false", dest="validate",

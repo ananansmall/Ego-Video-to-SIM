@@ -2,15 +2,6 @@ from vggt.models.vggt import VGGT
 import os
 import torch
 import gc
-# transformers 只在加载 VLM 时才用到。做成惰性导入, 否则
-# hand_removal (hawor 环境, 只用 VGGT + RAFT) 会因为 import 链上缺
-# transformers 而整个跑不起来 —— 实测 hawor 环境有 torchvision 0.14 + RAFT
-# 权重, 是跑手部去除的正确环境, 但不该被 VLM 的依赖卡住。
-try:
-    from transformers import AutoModelForImageTextToText, AutoProcessor
-except Exception:  # ModuleNotFoundError 等
-    AutoModelForImageTextToText = None
-    AutoProcessor = None
 from omegaconf import OmegaConf
 from hydra.utils import instantiate, get_method
 from scipy.spatial import Delaunay

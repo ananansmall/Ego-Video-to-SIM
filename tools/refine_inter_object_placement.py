@@ -148,7 +148,7 @@
         all_instances=all_instances,
         refined_relations=refined_relations,
         walls_info=walls_info,
-        vlm_checkpoint="/mnt/data/lza/models/Qwen3.5-9B",
+        vlm_checkpoint="sensenova-6.8-flash",
         scene_dir="outputs/232",
     )
 
@@ -157,7 +157,7 @@
     python3 -m tools.refine_inter_object_placement \
         --input_glb outputs/232/final_scene_basic.glb \
         --relations_json assets/json_configs/232_refined.json \
-        --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+        --vlm_checkpoint sensenova-6.8-flash
 
     输出: outputs/232/final_scene_refined.glb
 """
@@ -200,15 +200,12 @@ GEOM_ALIGNED_TOL = 0.15
 
 SP_REFINE_MAP: Dict[str, callable] = {}
 
-DEFAULT_VLM_CHECKPOINT = "/mnt/data/lza/models/Qwen3.5-9B"
+DEFAULT_VLM_CHECKPOINT = "sensenova-6.8-flash"
 
 
 def _resolve_vlm_checkpoint(checkpoint_arg):
-    if checkpoint_arg and os.path.exists(checkpoint_arg):
-        return checkpoint_arg
-    if os.path.exists(DEFAULT_VLM_CHECKPOINT):
-        return DEFAULT_VLM_CHECKPOINT
-    return None
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
+    return validate_model(checkpoint_arg or DEFAULT_MODEL)
 
 
 # VLM 模型加载和推理函数已从 src/vlm_logger 导入，不再在此处定义
@@ -526,11 +523,9 @@ def vlm_lookup_placement_strategy(supported_name, supporter_name, all_pairs,
                 if strategy in VALID_STRATEGIES:
                     votes[strategy] += 1
             else:
-                n_vote_failed += 1
-                first_error = first_error or "VLM 未返回可解析的 JSON"
+                raise ValueError(f"SenseNova placement response did not match existing JSON schema for {supported_name}: {raw_text[:160]}")
         except Exception as e:
-            n_vote_failed += 1
-            first_error = first_error or f"{type(e).__name__}: {e}"
+            raise RuntimeError(f"SenseNova placement vote failed for {supported_name} ({src}): {e}") from e
 
     if n_vote_failed:
         print(f"      ⚠️ [strategy_vote] {supported_name}: "
@@ -638,11 +633,9 @@ def _judge_refinement_degree_with_vlm(vlm_model, vlm_processor, image,
         elif "correct" in result:
             return "correct"
         else:
-            # 无法解析, 默认 minor
-            return "minor"
+            raise ValueError(f"SenseNova placement-degree response was not major/minor/correct: {result[:160]}")
     except Exception as e:
-        print(f"      ⚠️ VLM精修程度判断失败: {e}, 默认 minor", flush=True)
-        return "minor"
+        raise RuntimeError(f"SenseNova placement-degree request failed: {e}") from e
 
 
 def _compute_penetration_depth(supported_info, supporter_info):
@@ -2107,9 +2100,7 @@ def refine_inter_object_relations(all_instances, refined_relations,
     if use_vlm:
         resolved_ckpt = _resolve_vlm_checkpoint(vlm_checkpoint)
         if not resolved_ckpt:
-            use_vlm = False
-            if verbose:
-                print(f"\n⚠️ VLM模型未找到，回退到规则匹配", flush=True)
+            raise RuntimeError("Stage5 placement requires SenseNova 6.8")
 
     if use_vlm:
         if verbose:
@@ -2655,8 +2646,8 @@ def main():
                         help='输出 GLB 文件路径（默认为输入同目录下 *_refined.glb）')
     parser.add_argument('--instances_pkl', type=str, default=None,
                         help='[可选] all_instances pickle 路径')
-    parser.add_argument('--vlm_checkpoint', type=str, default=None,
-                        help=f'VLM模型路径 (默认: {DEFAULT_VLM_CHECKPOINT})')
+    parser.add_argument('--vlm_checkpoint', type=str, default=DEFAULT_VLM_CHECKPOINT,
+                        help='固定 SenseNova VLM 模型 (sensenova-6.8-flash)')
     parser.add_argument('--scene_dir', type=str, default=None,
                         help='场景输出目录（含 optimal_frames/ 和 keyframes/，VLM用）')
 

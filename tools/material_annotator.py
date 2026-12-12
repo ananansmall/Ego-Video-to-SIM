@@ -14,7 +14,7 @@ VLM 推断场景中每个物体的材质类型（如 hardwood, glass, hard_plast
   # 独立调用
   python tools/material_annotator.py \
       --scene_dir output_v2/232_vggt \
-      --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+      --vlm_checkpoint sensenova-6.8-flash
 """
 
 import os
@@ -345,27 +345,13 @@ def run_stage6(
 
     print(f"   找到 {len(instance_crops)} 个实例的裁剪图: {list(instance_crops.keys())}", flush=True)
 
-    # ── Step 2: 加载 VLM ──
+    # ── Step 2: 固定 SenseNova API backend ──
+    from tools.sensenova_client import DEFAULT_MODEL, get_sensenova_client, validate_model
     if preloaded_vlm is not None:
         model, processor = preloaded_vlm
-        print(f"   使用预加载 VLM", flush=True)
     else:
-        try:
-            from transformers import AutoModelForVision2Seq, AutoProcessor
-        except ImportError:
-            try:
-                from transformers import AutoModelForImageTextToText as AutoModelForVision2Seq, AutoProcessor
-            except ImportError:
-                print("   无法导入 transformers，使用默认物理参数", flush=True)
-                materials_db = load_materials_db()
-                return _fallback_default_materials(categories_and_relations, materials_db)
-
-        print(f"   加载 VLM: {vlm_checkpoint}", flush=True)
-        model = AutoModelForVision2Seq.from_pretrained(
-            vlm_checkpoint, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True
-        )
-        model.eval()
-        processor = AutoProcessor.from_pretrained(vlm_checkpoint, trust_remote_code=True)
+        model = get_sensenova_client(validate_model(vlm_checkpoint or DEFAULT_MODEL))
+        processor = None
 
     # ── Step 3: 对每个实例单独调用 VLM 判断材质 ──
     material_map = {}  # {instance_key: material_name}
@@ -378,39 +364,10 @@ def run_stage6(
         # 调用 VLM 判断单个实例的材质
         materials_list = "\n".join(SUPPORTED_MATERIALS)
         prompt = MATERIAL_PROMPT_SINGLE.format(materials_list=materials_list, object_list=inst_key)
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": crop_path},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-
-        try:
-            inputs = processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True,
-                return_dict=True, return_tensors="pt", enable_thinking=False
-            )
-        except TypeError:
-            inputs = processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True,
-                return_dict=True, return_tensors="pt"
-            )
-        inputs = inputs.to(model.device)
-
-        with torch.no_grad():
-            generated_ids = model.generate(**inputs, max_new_tokens=2048, temperature=0.1, repetition_penalty=1.1)
-
-        generated_ids_trimmed = [
-            out_ids[len(in_ids):]
-            for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
-        ]
-        output_text = processor.batch_decode(
-            generated_ids_trimmed, skip_special_tokens=True,
-            clean_up_tokenization_spaces=False
-        )[0]
+        output_text = vlm_inference(
+            crop_path, model, processor, prompt, max_new_tokens=2048,
+            caller="stage6_material_annotation",
+        )
 
         # 解析材质名
         material_name = _extract_single_material(output_text)
@@ -519,14 +476,16 @@ def main():
     )
     parser.add_argument("--scene_dir", type=str, required=True,
                         help="场景输出目录")
-    parser.add_argument("--vlm_checkpoint", type=str, required=True,
-                        help="VLM 模型路径")
+    parser.add_argument("--vlm_checkpoint", type=str, default=None,
+                        help="固定 SenseNova VLM 模型 (默认 sensenova-6.8-flash)")
     parser.add_argument("--id_scene_path", type=str, default=None,
                         help="已有的 ID 标注图路径 (默认自动创建)")
     parser.add_argument("--output_dir", type=str, default=None,
                         help="输出目录 (默认为 scene_dir)")
 
     args = parser.parse_args()
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
+    args.vlm_checkpoint = validate_model(args.vlm_checkpoint or DEFAULT_MODEL)
     output_dir = args.output_dir or args.scene_dir
 
     # 加载原始关系

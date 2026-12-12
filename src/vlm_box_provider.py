@@ -1,28 +1,8 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""用 opencode + VLM (默认 sensenova-6.8-flash-lite) 为 SAM3 提供 box 兜底提示。
-
-用途: src/object_segmentation.segment_and_track 的 box_provider 回调。
-      仅当文本提示切不出任何 mask 时被调用 (见该函数的注释)。
-
-设计要点:
-  1. 全部失败路径都返回 [] —— 调用方拿到空就退化成原行为, 绝不阻断主流程。
-     (实测 stage5.5 的 opencode agent 有 6/17 因限流/超时失败, 这条很重要)
-  2. 结果按 (scene_dir, category) 落盘缓存, 同一场景重跑不重复烧 API。
-  3. 并发由调用方控制; 这里只做单次的超时保护。
-
-注意: opencode 是 agent CLI, 对"外部目录"有权限拦截 (实测拒绝读项目目录)。
-      因此调用方需要先把图拷到允许的位置, 或让 cwd 落在图所在目录。
-"""
 import json
 import os
 import re
-import shutil
-import subprocess
-import tempfile
 
-DEFAULT_MODEL = "sensenova/sensenova-6.8-flash-lite"
-OPENCODE_BIN = shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
+from tools.sensenova_client import DEFAULT_MODEL, get_sensenova_client, validate_model
 
 _BOX_PROMPT = """In this image, find the {cls}.
 
@@ -57,36 +37,15 @@ def _extract_json(text):
     return None
 
 
-def _call_opencode(prompt, cwd, model, timeout):
-    cfg = {"$schema": "https://opencode.ai/config.json",
-           "permission": {"edit": "deny", "bash": {"*": "allow"},
-                          "webfetch": "deny"}}
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump(cfg, f)
-        cfg_path = f.name
-    env = dict(os.environ)
-    env["OPENCODE_CONFIG"] = cfg_path
-    cmd = [OPENCODE_BIN, "run", "--model", model, prompt]
-    try:
-        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
-                           text=True, timeout=timeout)
-        return (p.stdout or "").strip()
-    except Exception:
-        return ""
-    finally:
-        try:
-            os.unlink(cfg_path)
-        except Exception:
-            pass
 
 
 class VLMBoxProvider:
     """给 segment_and_track 用的 box_provider。
 
     Args:
-        image_path: 要问的那一帧图片路径 (会被拷到临时目录后再给 opencode)
+        image_path: 要问的那一帧图片路径
         scene_dir: 缓存落盘位置 (可选)
-        model: opencode 模型
+        model: 固定 SenseNova 模型 ID
         timeout: 单次调用超时秒数
         enabled: 总开关; False 时 __call__ 直接返回 []
     """
@@ -100,15 +59,15 @@ class VLMBoxProvider:
         # box 兜底链断掉, 耳机盒实例直接消失。
         self.extra_images = list(extra_images or [])
         self.scene_dir = scene_dir
-        self.model = model
+        self.model = validate_model(model)
         self.timeout = timeout
-        self.enabled = enabled and os.path.exists(OPENCODE_BIN)
+        self.enabled = enabled
         self.verbose = verbose
         self._cache = {}
         self._tmpdir = None
         self.stats = {"called": 0, "hit": 0, "fail": 0}
         if scene_dir:
-            self._cache_path = os.path.join(scene_dir, "vlm_box_cache.json")
+            self._cache_path = os.path.join(scene_dir, "vlm_box_cache_sensenova_6_8.json")
             if os.path.isfile(self._cache_path):
                 try:
                     self._cache = json.load(open(self._cache_path, encoding="utf-8"))
@@ -158,13 +117,16 @@ class VLMBoxProvider:
             imgs = [self.image_path] + self.extra_images
             boxes = []
             for k, img_path in enumerate(imgs):
-                self.image_path = img_path
-                cwd, img = self._prepared_image()
-                prompt = ("Read the image file at %s, then follow these instructions.\n\n%s"
-                          % (img, _BOX_PROMPT.format(cls=category)))
-                out = _call_opencode(prompt, cwd, self.model, self.timeout)
+                prompt = _BOX_PROMPT.format(cls=category)
+                client = get_sensenova_client(self.model)
+                from src.vlm_logger import vlm_inference
+                out = vlm_inference(img_path, client, None, prompt,
+                                    max_new_tokens=512,
+                                    caller="stage2_5_box_provider")
                 d = _extract_json(out)
-                if d and isinstance(d.get("boxes"), list):
+                if not isinstance(d, dict) or not isinstance(d.get("boxes"), list):
+                    raise ValueError(f"SenseNova box response did not match existing JSON schema for {category}")
+                if isinstance(d.get("boxes"), list):
                     for b in d["boxes"]:
                         bb = b.get("bbox")
                         if isinstance(bb, list) and len(bb) == 4:
@@ -189,7 +151,7 @@ class VLMBoxProvider:
             if self.verbose:
                 print(f"    [boxProvider] {category}: 失败 "
                       f"({type(e).__name__}: {str(e)[:60]})", flush=True)
-            return []
+            raise RuntimeError(f"SenseNova box request failed for {category}: {e}") from e
 
     def _save(self):
         if not self._cache_path:
