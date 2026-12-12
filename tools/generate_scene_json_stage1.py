@@ -1783,7 +1783,7 @@ def _video_frame_to_slot(vid_idx, total_video_frames, t_vggt):
 
 def supplementary_detect_from_pointcloud(vggt_results, unique_objects,
                                           frame_paths_with_indices, model, processor,
-                                          sam_results=None):
+                                          sam_results=None, total_video_frames=0):
     """
     Step 5.5: 基于点云的补充检测 — 发现VLM遗漏的远端大物体
 
@@ -2206,7 +2206,7 @@ def segment_floor_and_wall_sam(frame_paths_with_indices, vggt_results,
 
     world_points = vggt_results.get('world_points')
     if world_points is not None:
-        world_points = world_points[0]
+        world_points, _ = _frame_points(vggt_results)
 
     for vid_idx, frame_path in frame_paths_with_indices:
         try:
@@ -2584,7 +2584,7 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
             image = Image.open(frame_path).convert("RGB")
             start_time = time.time()
             frame_prompt = _build_relationship_prompt(frame_objects, has_floor, has_wall)
-            output_text = vlm_inference(image, model, processor, frame_prompt, max_new_tokens=1024)
+            output_text = vlm_inference(image, model, processor, frame_prompt, max_new_tokens=4096, caller="stage1_relationship")
             elapsed = time.time() - start_time
 
             json_str = _extract_json_from_text(output_text)
