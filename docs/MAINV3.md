@@ -1,5 +1,7 @@
 # RAS mainv3 使用与验收
 
+[测试仿真角色和固定调用](../../agent合集/测试仿真agent/README.md) · [实景对齐](plan/scene-validation.md) · [查看器](../view/README.md)
+
 本版保存已运行的代码和已知失败。入口为仓库根目录的 `mainv3.py`。历史样例的成功项不能替代当前提交的独立复跑。
 
 ## 环境和输入
@@ -29,10 +31,10 @@ mkdir -p "$(dirname "$CASE_RUN")"
 mkdir "$CASE_RUN"
 python mainv3.py --input_video "$SOURCE_VIDEO" --output_path "$CASE_RUN" \
   --vggt_model vggt_omega --max_frames_stage1 10 --max_frames 160 \
-  --enable_stage5 --stage5_method scene_graph --enable_mobrt
+  --stage5_method mobrt --enable_mobrt
 ```
 
-只跑到初始摆放时，去掉最后一行及上一行末尾的续行符。使用已有场景描述可传 `--scene_json FILE`，记录来源和跳过的步骤，不能计作本轮 VLM 新识别。独立复跑可加 `--no_asset_reuse`，同时使用空目录。不要复用同名 image.mp4 的缓存。
+只跑到初始摆放时，把最后一行替换成 `--skip_stage5`。使用已有场景描述可传 `--scene_json FILE`，记录来源和跳过的步骤，不能计作本轮 VLM 新识别。独立复跑可加 `--no_asset_reuse`，同时使用空目录。不要复用同名 image.mp4 的缓存。
 
 ## 模块调用与判断
 
@@ -42,7 +44,7 @@ python mainv3.py --input_video "$SOURCE_VIDEO" --output_path "$CASE_RUN" \
 | 2 重建 | run_stage2 配合 --vggt_model vggt_omega，检查 point_cloud.ply、相机和分割。可加 --stage2_geocalib_crosscheck | 平面法向需定号。桌面可参考方向，地板高度需另验。GeoCalib 只做独立对照，失败不覆盖主变换。深度分位数与 SAM 分割概率分开记录 |
 | 3 建模 | run_stage3 生成资产，留存当前入口的 final_scene_basic.glb（旧批次可见 final_scene_stage3.glb）、实例变换、首帧掩膜和源帧映射 | 建模可用清晰帧，动态物体放回首次可判定位置。比较原机位投影、点云距离、尺度与颜色。避免把手持帧当起点 |
 | 4 旧优化 | 两个 Stage 4 开关仅为兼容保留 | 当前禁用，不能列为已运行 |
-| 5 关系 | --enable_stage5 --stage5_method scene_graph，检查 relations_scene_graph.json 和 final_scene_stage5.glb | 默认关闭。RAS 求解支撑与碰撞。核对父节点、循环、初始穿模及调整前后首帧投影。出现回退应保留初始版本另验，当前未实现自动回滚 |
+| 5 关系 | 默认 --stage5_method mobrt，查两次有效回复、relations_scene_graph.json 和 final_scene_stage5.glb | A03 布局与后续 SAPIEN 单独验收。旧 RAS 对照显式指定 scene_graph 或 per_object |
 | 6 材质及验证 | --enable_stage6 用于可选材质标注，--enable_physics_validation 受入口条件限制 | 与 MobRT 回放分开记录。检查日志是否实际调用 |
 | MobRT 与 SAPIEN | --enable_mobrt 需要视频、Stage 5 和带 scene_graph_objects 的有效关系图 | run_view_posthook 调用渲染入口。当前没有默认用 MobRT 替换 RAS 求解器。核对导入数量、刚体类型、碰撞体、接触对象、漂移和源视角 |
 

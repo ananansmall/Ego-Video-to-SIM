@@ -724,24 +724,29 @@ def link_media(source: Path, destination: Path) -> Path:
 
 
 def register_case(case_id: str, run_dir: Path, acceptance: dict[str, Any] | None,
-                  selected: set[str], media: dict[str, Path | None]) -> str:
+                  selected: set[str], media: dict[str, Path | None],
+                  mesh_kind: str = "stage5", glb: Path | None = None) -> str:
     path = VIEW / "cases.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"canonical view cases.json is missing: {path}")
-    cases = json.loads(path.read_text(encoding="utf-8"))
+    cases = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if cases == []:
         cases = {}
     if not isinstance(cases, dict):
         raise ValueError("cases.json must be an object keyed by case ID")
     key = next((k for k, value in cases.items()
                 if Path(value.get("run_dir", "")).resolve() == run_dir.resolve()), case_id)
+    if key in cases and Path(cases[key]["run_dir"]).resolve() != run_dir.resolve():
+        key = case_id + "_" + hashlib.sha256(str(run_dir.resolve()).encode()).hexdigest()[:12]
     case = dict(cases.get(key, {}))
     case.setdefault("title", case_id)
     case["run_dir"] = str(run_dir.resolve())
     case.setdefault("status", (acceptance or {}).get("overall_status", "render outputs only; pipeline status pending"))
     case.setdefault("notes", [])
     sources = dict(case.get("media_sources") or {})
-    category = {"cloud": "stage2", "mesh": "stage5", "simulation": "replay"}
+    category = {"cloud": "stage2", "mesh": mesh_kind, "simulation": "replay"}
+    if "mesh" in selected and glb and media.get("mesh"):
+        case.setdefault("mesh_inputs", {})[mesh_kind] = dict(path=str(glb), sha256=sha256(glb))
+        if mesh_kind == "stage5":
+            case["mesh_path_override"] = str(glb)
     for mode in selected:
         target = category[mode]
         output = media.get(mode)
@@ -774,6 +779,8 @@ def main() -> int:
     parser.add_argument("--source-video", required=True, type=Path)
     parser.add_argument("--pointcloud", type=Path)
     parser.add_argument("--glb", type=Path)
+    parser.add_argument("--mesh-stage", choices=("stage3", "stage5", "mobrt_layout"),
+                        help="Set the comparison slot for a custom GLB filename")
     parser.add_argument("--simulation-dir", type=Path)
     parser.add_argument("--mode", choices=("all", "cloud", "mesh", "simulation"), default="all")
     parser.add_argument("--reuse-existing", action="store_true",
@@ -786,6 +793,11 @@ def main() -> int:
         pointcloud = args.pointcloud.resolve(strict=True) if args.pointcloud else None
         glb = args.glb.resolve(strict=True) if args.glb else None
         simulation_dir = args.simulation_dir.resolve(strict=True) if args.simulation_dir else None
+        mesh_kind = args.mesh_stage or {
+            "final_scene_basic.glb": "stage3", "final_scene_initial.glb": "stage3",
+            "final_scene_mobrt_a03.glb": "mobrt_layout",
+        }.get(glb.name if glb else "", "stage5")
+        mesh_id = case_id if mesh_kind == "stage5" else f"{case_id}_{mesh_kind}"
         registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         acceptance, acceptance_path = load_acceptance(run_dir)
         source_hash, video_probe = preflight_source(video, acceptance)
@@ -859,7 +871,7 @@ def main() -> int:
                     if not helper.is_file():
                         helper = SRC / registry["renderers"]["mesh"]["fallback_implementation"]
                     renderer_hash = sha256(helper) if helper.is_file() else ""
-                    reused = find_mesh_reuse(run_dir, case_id, source_hash, glb_hash, renderer_hash, settings)
+                    reused = find_mesh_reuse(run_dir, mesh_id, source_hash, glb_hash, renderer_hash, settings)
                     if reused:
                         media["mesh"], prior = reused
                         item = {"status": "reused", "media": str(media["mesh"]),
@@ -871,7 +883,7 @@ def main() -> int:
                     elif args.reuse_existing:
                         item["reason"] = "no mesh orbit has matching source/GLB hashes, renderer parameters, and the Y-up to Z-up transform"
                     else:
-                        media["mesh"], detail = render_mesh(case_id, run_dir, video, source_hash, glb, glb_hash, registry)
+                        media["mesh"], detail = render_mesh(mesh_id, run_dir, video, source_hash, glb, glb_hash, registry)
                         item = dict(detail, media=str(media["mesh"]))
             except Exception as exc:
                 errors.append(f"mesh: {exc}")
@@ -939,7 +951,21 @@ def main() -> int:
         report["media_paths"] = {key: str(value) if value else None for key, value in media.items()}
         output = run_dir / "view/render_case.json"
         write_json(output, report)
-        case_key = register_case(case_id, run_dir, acceptance, selected, media)
+        # Keep a cache miss or a failed probe from erasing a previously published case.
+        missing = [m for m in selected if not media.get(m)
+                   and not (m == "simulation" and media.get("mp4"))]
+        if errors or (args.reuse_existing and missing):
+            report["publication"] = "skipped"
+            report["missing_modes"] = sorted(missing)
+            if not errors:
+                report["status"] = "reuse_miss"
+            write_json(output, report)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 1 if errors else 0
+        import fcntl
+        with (VIEW / ".register.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            case_key = register_case(case_id, run_dir, acceptance, selected, media, mesh_kind, glb)
         report["view_registry_key"] = case_key
         report["view_index"] = str(VIEW / "index.html")
         write_json(output, report)

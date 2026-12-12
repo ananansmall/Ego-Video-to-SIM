@@ -1,5 +1,6 @@
 """Publish existing verified media into one stable viewer; does not run inference."""
 from pathlib import Path
+import argparse
 import json
 import shutil
 import zipfile
@@ -65,13 +66,17 @@ def publish(source, alias):
     return 'media/' + alias
 
 
-def refresh():
+def refresh(bundle=None):
     (VIEW/'media').mkdir(parents=True, exist_ok=True)
     (VIEW/'templates').mkdir(exist_ok=True)
     registry = VIEW/'cases.json'
     if not registry.exists():
         registry.write_text(json.dumps(initial_cases(), ensure_ascii=False, indent=2))
     cases = json.loads(registry.read_text())
+    if cases == []:
+        cases = {}
+    if not isinstance(cases, dict):
+        raise ValueError("cases.json must be a mapping")
     manifest = {}
     for key, case in cases.items():
         run = Path(case['run_dir'])
@@ -338,8 +343,15 @@ render=function(k,mode){
     html = html.replace(marker, js+'\n'+marker)
     (VIEW/'index.html').write_text(html)
     (VIEW/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
-    out = DAY/'eight-full-acceptance-01/fixed-view.zip'
-    with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+    if bundle is None:
+        print("refreshed", VIEW/"index.html", len(manifest))
+        return
+    out = Path(bundle).resolve()
+    out.relative_to((AGENT/"test/output").resolve())
+    if out.suffix != ".zip":
+        raise ValueError("Expected a ZIP file inside test/output")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         for name in ['index.html','manifest.json','cases.json','README.md']:
             z.write(VIEW/name, name)
         used = {path for c in manifest.values() for path in c['media'].values()}
@@ -348,11 +360,15 @@ render=function(k,mode){
             used.add(ab)
         if current_panel.is_file():
             used.update(str(p.relative_to(VIEW)) for p in current_panel.parent.glob('*.mp4'))
-            used.update(['current/panel.html', 'stage2-15.mp4'])
+            used.add('current/panel.html')
+            if (VIEW/'stage2-15.mp4').is_file():
+                used.add('stage2-15.mp4')
         for path in sorted(used):
             z.write(VIEW/path, path)
     print('canonical viewer:', VIEW/'index.html', 'cases:', len(manifest), 'zip bytes:', out.stat().st_size)
 
 
 if __name__ == '__main__':
-    refresh()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bundle", type=Path, help="Explicit ZIP path inside this agent's test/output")
+    refresh(parser.parse_args().bundle)
