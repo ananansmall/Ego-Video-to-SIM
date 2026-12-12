@@ -314,6 +314,9 @@ def run_stage1(input_video, output_path, vlm_checkpoint, max_frames_stage1=12, v
         "--max_frames", str(max_frames_stage1),
         "--vggt_max_frames", str(vggt_max_frames),
     ]
+    if args.vggt_model == "vggt_omega" and args.share_omega:
+        cmd.extend(["--omega_cache", os.path.abspath(os.path.join(output_path, "cache", "raw_omega")),
+                    "--omega_resolution", str(args.vggt_resolution or 512)])
     # Stage1 检测走 opencode 视觉模型 (对纯色背景/小物体更稳, 见
     # tools/generate_scene_json_stage1.py 里 API 模式的实测对比)
     if getattr(args, 'use_api_vlm', False):
@@ -623,32 +626,38 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
     #       VGGT/VGGT4D 使用 patch_size=14, image_resolution=518
     #       每个模型必须用自己的 load 函数，不能用 ReplicateAnyScene 的 load_video_frames
 
-    if vggt_model_type == "vggt":
-        frames = load_video_frames(input_video, max_frames).to(device)
-        vggt_model = load_vggt_model().to(device)
-        vggt_prediction_results = vggt_predict(frames, vggt_model)
-    elif vggt_model_type == "vggt_omega":
-        from src.vggt_omega_predict import load_vggt_omega_frames
-        # --vggt_resolution: 官方 loader 的 image_resolution 参数 (默认 512=
-        # 官方 balanced 预处理)。调高可提升小物体的 token 分辨率, 代价是
-        # 显存 ~1.6x/2.4x(attention)。
-        frames = load_vggt_omega_frames(
-            input_video, max_frames,
-            image_resolution=getattr(args, "vggt_resolution", 512) or 512).to(device)
-        vggt_model = load_vggt_omega_model().to(device)
-        vggt_prediction_results = vggt_omega_predict(frames, vggt_model)
-    elif vggt_model_type == "vggt4d":
-        from src.vggt4d_predict import load_vggt4d_frames
-        frames = load_vggt4d_frames(input_video, max_frames).to(device)
-        vggt_model = load_vggt4d_model().to(device)
-        vggt_prediction_results = vggt4d_predict(frames, vggt_model)
+    if vggt_model_type == "vggt_omega" and getattr(args, "share_omega", False):
+        from src.shared_omega import predict_shared
+        vggt_prediction_results = predict_shared(
+            input_video, max_frames, args.vggt_resolution or 512,
+            os.path.join(output_path, "cache", "raw_omega"), device)
     else:
-        raise ValueError(f"Unknown vggt_model_type: {vggt_model_type}. Choose from: vggt, vggt_omega, vggt4d")
-    print(f"   加载 {len(frames)} 帧", flush=True)
-    print(f"   使用 3D重建模型: {vggt_model_type} (分辨率={frames.shape[-1]}x{frames.shape[-2]})", flush=True)
-    vggt_model = unload_model(vggt_model)
+        if vggt_model_type == "vggt":
+            frames = load_video_frames(input_video, max_frames).to(device)
+            vggt_model = load_vggt_model().to(device)
+            vggt_prediction_results = vggt_predict(frames, vggt_model)
+        elif vggt_model_type == "vggt_omega":
+            from src.vggt_omega_predict import load_vggt_omega_frames
+            # --vggt_resolution: 官方 loader 的 image_resolution 参数 (默认 512=
+            # 官方 balanced 预处理)。调高可提升小物体的 token 分辨率, 代价是
+            # 显存 ~1.6x/2.4x(attention)。
+            frames = load_vggt_omega_frames(
+                input_video, max_frames,
+                image_resolution=getattr(args, "vggt_resolution", 512) or 512).to(device)
+            vggt_model = load_vggt_omega_model().to(device)
+            vggt_prediction_results = vggt_omega_predict(frames, vggt_model)
+        elif vggt_model_type == "vggt4d":
+            from src.vggt4d_predict import load_vggt4d_frames
+            frames = load_vggt4d_frames(input_video, max_frames).to(device)
+            vggt_model = load_vggt4d_model().to(device)
+            vggt_prediction_results = vggt4d_predict(frames, vggt_model)
+        else:
+            raise ValueError(f"Unknown vggt_model_type: {vggt_model_type}. Choose from: vggt, vggt_omega, vggt4d")
+        print(f"   加载 {len(frames)} 帧", flush=True)
+        print(f"   使用 3D重建模型: {vggt_model_type} (分辨率={frames.shape[-1]}x{frames.shape[-2]})", flush=True)
+        vggt_model = unload_model(vggt_model)
 
-    # SAM3分割floor/wall → 对齐到房间坐标系
+        # SAM3分割floor/wall → 对齐到房间坐标系
     sam3_image_model = load_sam3_image_model()
     # Predictor extrinsics are raw world-to-camera; rendering cameras are unrelated.
     _raw_w2c = np.asarray(vggt_prediction_results['extrinsics'], dtype=np.float64)
@@ -2921,6 +2930,8 @@ if __name__ == "__main__":
                         help="复用逐帧GeoCalib JSON缓存；提供后不启动GeoCalib模型")
     parser.add_argument("--max_frames", type=int, default=160,
                         help="VGGT最大帧数 (Stage 2, 默认160)")
+    parser.add_argument("--share_omega", action="store_true",
+                        help="Share one raw Omega prediction across stages 1 and 2, before gravity alignment")
     parser.add_argument("--vggt_resolution", type=int, default=512,
                         help="VGGT-omega 输入分辨率 (官方默认 512, balanced 模式)"
                              "; 调高(如 640)可提升小物体识别, 显存相应增加")

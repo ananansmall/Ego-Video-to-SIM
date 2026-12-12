@@ -52,6 +52,10 @@ from src.vlm_logger import vlm_inference, set_vlm_log_dir
 from tools.sensenova_client import (DEFAULT_MODEL as API_VLM_MODEL,
                                     SenseNovaAPIError, get_sensenova_client,
                                     validate_model)
+from tools.stage1_relationship_batch import (
+    build_relationship_batch_prompt, parse_relationship_batch_response,
+    record_relationship_votes, relation_batch_size,
+)
 
 # ============================================================
 # 常量定义
@@ -2569,35 +2573,18 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
     all_votes = defaultdict(lambda: defaultdict(int))
     num_frames_to_query = len(frame_paths_with_indices)
 
-    for qi, (vid_idx, frame_path) in enumerate(frame_paths_with_indices if objects_to_query else []):
-        visible_in_frame = frame_visibility.get(vid_idx, set())
-        frame_objects = [n for n in objects_to_query
-                         if _std_of.get(n, n) in visible_in_frame]
-
-        if not frame_objects:
-            print(f"   [{qi+1}/{num_frames_to_query}] 帧 #{vid_idx}: 无待判断物体可见，跳过", flush=True)
-            continue
-
-        print(f"   [{qi+1}/{num_frames_to_query}] 帧 #{vid_idx}: 可见物体 {frame_objects}...", end=" ", flush=True)
-
+    def _record_response(output_text, vid_idx, frame_objects, elapsed, is_batch=False):
         try:
-            image = Image.open(frame_path).convert("RGB")
-            start_time = time.time()
-            frame_prompt = _build_relationship_prompt(frame_objects, has_floor, has_wall)
-            output_text = vlm_inference(image, model, processor, frame_prompt, max_new_tokens=4096, caller="stage1_relationship")
-            elapsed = time.time() - start_time
-
             json_str = _extract_json_from_text(output_text)
             if json_str is None:
                 raise ValueError(f"Stage1 relation response did not match the existing JSON schema for frame {vid_idx}")
             try:
                 result = json.loads(json_str)
-            except json.JSONDecodeError as e1:
-                json_str_fixed = _fix_json_string(json_str)
+            except json.JSONDecodeError:
                 try:
-                    result = json.loads(json_str_fixed)
-                except json.JSONDecodeError as e2:
-                    raise ValueError(f"Stage1 relation response contained invalid JSON for frame {vid_idx}") from e2
+                    result = json.loads(_fix_json_string(json_str))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Stage1 relation response contained invalid JSON for frame {vid_idx}") from exc
 
             raw_rels = result.get("relationships", {})
             if not isinstance(raw_rels, (dict, list)) or not raw_rels:
@@ -2605,11 +2592,7 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
 
             if isinstance(raw_rels, dict):
                 frame_corrected = _post_process_relationships(raw_rels, frame_objects)
-                for obj_name, category in frame_corrected.items():
-                    if category in VALID_SPATIAL_RELATIONSHIPS:
-                        all_votes[obj_name][category] += 1
-                print(f"✅ {len(raw_rels)} 条关系 → {len(frame_corrected)} 个物体 ({elapsed:.1f}s)", flush=True)
-            elif isinstance(raw_rels, list):
+            else:
                 rel_dict = {}
                 for item in raw_rels:
                     if isinstance(item, dict) and "name" in item:
@@ -2618,25 +2601,111 @@ def vlm_judge_relationships(unique_objects, sam_results, frame_paths_with_indice
                             rel_dict[name_key] = item["relationship"]
                         elif "relation" in item:
                             rel_dict[name_key] = item["relation"]
-                if rel_dict:
-                    frame_corrected = _post_process_relationships(rel_dict, frame_objects)
-                    for obj_name, category in frame_corrected.items():
-                        if category in VALID_SPATIAL_RELATIONSHIPS:
-                            all_votes[obj_name][category] += 1
-                    print(f"✅ {len(raw_rels)} 条关系 → {len(frame_corrected)} 个物体 ({elapsed:.1f}s)", flush=True)
-                else:
-                    print(f"❌ 无法从list格式中提取关系 ({elapsed:.1f}s)", flush=True)
+                if not rel_dict:
+                    raise ValueError(f"Stage1 relation list contained no usable entries for frame {vid_idx}")
+                frame_corrected = _post_process_relationships(rel_dict, frame_objects)
 
-        except SenseNovaAPIError as e:
-            raise RuntimeError(f"Stage1 relation request failed for frame {vid_idx}: {e}") from e
-        except ValueError as e:
+            record_relationship_votes(all_votes, frame_corrected, VALID_SPATIAL_RELATIONSHIPS)
+            source = "批量" if is_batch else "逐帧"
+            print(f"✅ {len(raw_rels)} 条关系 → {len(frame_corrected)} 个物体 ({elapsed:.1f}s, {source})", flush=True)
+        except ValueError as exc:
             invalid_relation_frames.append(vid_idx)
-            print(f"Skipping invalid relation vote for frame {vid_idx}: {e}", flush=True)
+            print(f"Skipping invalid relation vote for frame {vid_idx}: {exc}", flush=True)
+        except TypeError as exc:
+            raise RuntimeError(f"Stage1 relation SenseNova/schema failure for frame {vid_idx}: {exc}") from exc
+
+    def _query_one(record):
+        vid_idx = record["frame_idx"]
+        try:
+            image = Image.open(record["frame_path"]).convert("RGB")
+            frame_prompt = _build_relationship_prompt(record["objects"], has_floor, has_wall)
+            start_time = time.time()
+            output_text = vlm_inference(
+                image, model, processor, frame_prompt,
+                max_new_tokens=4096, caller="stage1_relationship"
+            )
+            elapsed = time.time() - start_time
+            _record_response(output_text, vid_idx, record["objects"], elapsed)
+        except SenseNovaAPIError as exc:
+            raise RuntimeError(f"Stage1 relation request failed for frame {vid_idx}: {exc}") from exc
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            invalid_relation_frames.append(vid_idx)
+            print(f"❌ 关系查询失败，帧 #{vid_idx} 记为无效投票: {exc}", flush=True)
+
+    query_frames = []
+    for qi, (vid_idx, frame_path) in enumerate(frame_paths_with_indices if objects_to_query else []):
+        visible_in_frame = frame_visibility.get(vid_idx, set())
+        frame_objects = [n for n in objects_to_query
+                         if _std_of.get(n, n) in visible_in_frame]
+        if not frame_objects:
+            print(f"   [{qi+1}/{num_frames_to_query}] 帧 #{vid_idx}: 无待判断物体可见，跳过", flush=True)
             continue
-        except TypeError as e:
-            raise RuntimeError(f"Stage1 relation SenseNova/schema failure for frame {vid_idx}: {e}") from e
-        except Exception as e:
-            print(f"❌ 错误: {e}", flush=True)
+        print(f"   [{qi+1}/{num_frames_to_query}] 帧 #{vid_idx}: 可见物体 {frame_objects}", flush=True)
+        query_frames.append({
+            "frame_idx": vid_idx,
+            "frame_path": frame_path,
+            "objects": frame_objects,
+            "position": qi + 1,
+        })
+
+    batch_size = relation_batch_size()
+    relation_batches = [
+        query_frames[i:i + batch_size]
+        for i in range(0, len(query_frames), batch_size)
+    ]
+    if len(query_frames) > 1:
+        print(f"   SenseNova关系批量: {len(query_frames)} 个待查询帧分 "
+              f"{len(relation_batches)} 批 (每批最多 {batch_size} 帧)", flush=True)
+
+    for batch_number, batch in enumerate(relation_batches, 1):
+        if len(batch) == 1:
+            record = batch[0]
+            print(f"   [{record['position']}/{num_frames_to_query}] 帧 #{record['frame_idx']}: 可见物体 {record['objects']}...", end=" ", flush=True)
+            _query_one(record)
+            continue
+
+        batch_indices = [record["frame_idx"] for record in batch]
+        print(f"   [关系批 {batch_number}/{len(relation_batches)}] 帧 {batch_indices}...", end=" ", flush=True)
+        per_frame_prompts = [
+            (record["frame_idx"], record["objects"],
+             _build_relationship_prompt(record["objects"], has_floor, has_wall))
+            for record in batch
+        ]
+        batch_prompt = build_relationship_batch_prompt(per_frame_prompts)
+        start_time = time.time()
+        try:
+            output_text = vlm_inference(
+                [record["frame_path"] for record in batch],
+                model, processor, batch_prompt,
+                max_new_tokens=4096, caller="stage1_relationship"
+            )
+        except SenseNovaAPIError as exc:
+            raise RuntimeError(
+                f"Stage1 relation batch request failed for frames {batch_indices}: {exc}"
+            ) from exc
+        elapsed = time.time() - start_time
+
+        payloads = parse_relationship_batch_response(
+            output_text, len(batch), _extract_json_from_text, _fix_json_string
+        )
+        if payloads is None:
+            print("批响应未能按帧绑定，退回原逐帧查询", flush=True)
+            for record in batch:
+                print(f"   [{record['position']}/{num_frames_to_query}] 帧 #{record['frame_idx']}: 可见物体 {record['objects']}...", end=" ", flush=True)
+                _query_one(record)
+            continue
+
+        print(f"响应已按图序绑定 ({elapsed:.1f}s)", flush=True)
+        for record, raw_rels in zip(batch, payloads):
+            per_frame_output = json.dumps(
+                {"relationships": raw_rels}, ensure_ascii=False
+            )
+            _record_response(
+                per_frame_output, record["frame_idx"], record["objects"],
+                elapsed / len(batch), is_batch=True
+            )
 
     # ---- 7.4 汇总结果: SAM预判断 + VLM投票 ----
     print(f"\n   📊 7.4 汇总结果:", flush=True)
@@ -2780,6 +2849,8 @@ def main():
     parser.add_argument('--vlm_checkpoint', type=str, default=None, help='固定 SenseNova VLM 模型 (sensenova-6.8-flash)')
     parser.add_argument('--vlm_checkpoint_aux', type=str, default=None, help='兼容参数；只接受 sensenova-6.8-flash')
     parser.add_argument('--max_frames', type=int, default=12, help='贪心采样关键帧数 (默认12, 提高视角覆盖度)')
+    parser.add_argument('--omega_cache', default=None)
+    parser.add_argument('--omega_resolution', type=int, default=512)
     parser.add_argument('--vggt_max_frames', type=int, default=120, help='VGGT 3D重建最大帧数 (默认120, 室内场景足够且提速25%)')
     # 临时帧目录按 PID 隔离: 硬编码路径在多进程并发(如双卡并行跑不同场景)时会被
     # 另一进程清理/覆盖, 实测报 FileNotFoundError: temp_frames_stage2/frame_000_vid1.jpg
@@ -2846,11 +2917,17 @@ def main():
         print(f"{'='*70}", flush=True)
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        frames = load_video_frames(args.input_video, max_frames=args.vggt_max_frames).to(device)
-        print(f"   加载 {len(frames)} 帧用于VGGT重建", flush=True)
+        if args.omega_cache:
+            from src.shared_omega import predict_shared
+            vggt_results = predict_shared(args.input_video, args.vggt_max_frames,
+                                          args.omega_resolution, args.omega_cache, device)
+            frames = vggt_model = None
+        else:
+            frames = load_video_frames(args.input_video, max_frames=args.vggt_max_frames).to(device)
+            print(f"   加载 {len(frames)} 帧用于VGGT重建", flush=True)
 
-        vggt_model = load_vggt_model().to(device)
-        vggt_results = vggt_predict(frames, vggt_model)
+            vggt_model = load_vggt_model().to(device)
+            vggt_results = vggt_predict(frames, vggt_model)
 
         extrinsics = vggt_results['extrinsics']
         print(f"✅ VGGT重建完成: {len(extrinsics)} 帧\n", flush=True)
