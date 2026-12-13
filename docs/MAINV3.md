@@ -31,6 +31,10 @@ Stage 3.7 入口为 `src/pick_place_detector.py`，最终读取本跑次落盘�
 
 新 mainv3 的 Stage 1 临时抽帧和持久关键帧均留在本跑次 keyframes 下，结束时清理独立临时目录。不要从共享 assets/key_frames 下按同名视频补帧。旧 outputs、output_v2、output_v3 仅作历史对照。默认 MobRT 不触发旧 RAS 的出口资产替换，旧方法对照另加 --no_asset_reuse。保留原片、标注、成功样例、失败证据和仍被引用的缓存。迁移前先查 view、脚本及 agent 的引用。服务器归档索引在 `agent合集/测试仿真agent/archive/ras-legacy-20261213/manifest.jsonl`，按 original 与 archive 字段恢复，遇同名目标先停止。
 
+## Stage 2.5 分割失败时先检查什么
+
+Stage 1 仍使用 CLIP 做类别名去重。Stage 2 跨类去重使用三维重叠与体积约束，不加载 CLIP。SAM 文本分割需要补框时，检查本跑次 vlm_conversation.jsonl 的 stage2_5_box_provider 调用。地面参照调用为 stage2_5_floor_reference。两者均通过 src/vlm_logger.py 请求最终答案，tools/sensenova_client.py 默认关闭思考。检查 request_metadata 中的 answer_only、finish_reason 和 usage。空答案或截断要单列，禁止将推理文本当作 JSON。合法空框与格式错误分别记录。未触发补框时不能宣称补框已通过。
+
 ## 环境和输入
 
 从干净目录部署时，先检查以下相对路径。隔离副本也需要保持相同布局。仅复制 Git 跟踪文件会缺少外部依赖。

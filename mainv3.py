@@ -949,26 +949,13 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
     except Exception as _e:
         print(f"   ⚠️ mask 质量过滤失败 (不影响主流程): {_e}", flush=True)
 
-    # 跨类去重 — 先加载 CLIP 用于 appearance feature 比较
-    print(f"   [Stage 2] 加载 CLIP 模型用于跨类合并...", flush=True)
-    try:
-        from transformers import CLIPModel, CLIPProcessor
-        clip_model = CLIPModel.from_pretrained("/mnt/data/lza/models/clip-vit-base-patch32").cuda()
-        clip_model.eval()
-        clip_processor = CLIPProcessor.from_pretrained("/mnt/data/lza/models/clip-vit-base-patch32")
-        print(f"   [Stage 2] CLIP 加载成功", flush=True)
-    except Exception as e:
-        print(f"   [Stage 2] CLIP 加载失败: {e}，跳过跨类合并", flush=True)
-        clip_model = None
-        clip_processor = None
-
     # 构建 images_dict: frame_id → RGB image
     colors = vggt_prediction_results['colors']
     images_dict = {}
     for fid, img in enumerate(colors):
         images_dict[fid] = img.copy()  # RGB, (H, W, 3)
 
-    # === 保存去重前的 all_masks 用于 CLIP 测试 ===
+    # === 保留去重前的掩码与图像供离线复核 ===
     _pre_dedup_path = os.path.join(output_path, '_pre_dedup_masks.pkl')
     import pickle as _pk
     _pk.dump({
@@ -984,9 +971,6 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         all_masks,
         vggt_prediction_results['world_points'],
         vggt_prediction_results['world_points_conf'],
-        images_dict=images_dict,
-        clip_model=clip_model,
-        clip_processor=clip_processor,
     )
 
     # JSON白名单过滤: 只保留Stage1发现的类别

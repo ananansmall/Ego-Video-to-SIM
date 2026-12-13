@@ -211,11 +211,11 @@ class SenseNovaClient:
                    "max_tokens": int(options.get("max_new_tokens", options.get("max_tokens", 4096)))}
         if "temperature" in options:
             payload["temperature"] = float(options["temperature"])
-        if options.get("answer_only"):
+        if options.get("answer_only", True):
             payload["thinking"] = {"type": "disabled"}
         data = self._post(payload)
         self.last_response_metadata.update({"response_model": data.get("model"), "usage": data.get("usage")})
-        if options.get("answer_only"):
+        if options.get("answer_only", True):
             choice = (data.get("choices") or [{}])[0]
             self.last_response_metadata["finish_reason"] = choice.get("finish_reason")
             if choice.get("finish_reason") == "length":

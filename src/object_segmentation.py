@@ -291,104 +291,47 @@ def get_scene_specific_prompts(scene_type):
 
 def detect_floor_reference_points_with_vlm(image, vlm_model, vlm_processor,
                                            num_points=4, max_new_tokens=256):
-    """
-    用VLM识别图像中地面的代表性参考点.
+    """Use the existing point prompt via SenseNova; API/schema failures are explicit."""
+    from PIL import Image as PILImage
+    from src.vlm_logger import vlm_inference
+    if isinstance(image, np.ndarray):
+        image = PILImage.fromarray(image)
 
-    SAM3的Sam3Processor没有直接的point prompt API, 但支持box prompt.
-    因此先用VLM生成地面参考点, 再围绕每个点构造小box作为SAM3输入.
-
-    Args:
-        image: PIL.Image 或 numpy array (H, W, 3) RGB
-        vlm_model: 已加载的VLM模型
-        vlm_processor: 已加载的VLM processor
-        num_points: 期望返回的参考点数量 (默认4)
-        max_new_tokens: VLM最大输出token数
-
-    Returns:
-        points: list of (x, y) 归一化坐标 [0, 1], 或空列表
-    """
+    prompt = (
+        f"Identify {num_points} representative points on the floor/ground in this image. "
+        "Return ONLY a JSON list of [x, y] normalized coordinates (0-1). "
+        "Example: [[0.25, 0.75], [0.50, 0.80], [0.75, 0.75], [0.40, 0.85]]. "
+        "Do not include any explanation."
+    )
     try:
-        from PIL import Image as PILImage
-        if isinstance(image, np.ndarray):
-            image = PILImage.fromarray(image)
-
-        prompt = (
-            f"Identify {num_points} representative points on the floor/ground in this image. "
-            "Return ONLY a JSON list of [x, y] normalized coordinates (0-1). "
-            "Example: [[0.25, 0.75], [0.50, 0.80], [0.75, 0.75], [0.40, 0.85]]. "
-            "Do not include any explanation."
+        output_text = vlm_inference(
+            image, vlm_model, vlm_processor, prompt,
+            max_new_tokens=max_new_tokens, caller="stage2_5_floor_reference",
         )
-
-        messages = [
-            {"role": "user", "content": [
-                {"type": "image", "image": image},
-                {"type": "text", "text": prompt}
-            ]}
-        ]
-
-        try:
-            inputs = vlm_processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True,
-                return_dict=True, return_tensors="pt", enable_thinking=False
-            )
-        except TypeError:
-            inputs = vlm_processor.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True,
-                return_dict=True, return_tensors="pt"
-            )
-        inputs = inputs.to(vlm_model.device)
-
-        gen_kwargs = {
-            "max_new_tokens": max_new_tokens,
-            "pad_token_id": vlm_processor.tokenizer.eos_token_id,
-            "do_sample": False,
-        }
-
-        with torch.no_grad():
-            generated_ids = vlm_model.generate(**inputs, **gen_kwargs)
-
-        generated_ids_trimmed = [out_ids[len(in_ids):] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)]
-        output_text = vlm_processor.batch_decode(
-            generated_ids_trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False
-        )[0]
-
-        # 解析JSON
         import json
         import re
-        # 尝试直接解析
         try:
             points = json.loads(output_text.strip())
-            if isinstance(points, list) and len(points) > 0:
-                normalized = []
-                for p in points:
-                    if isinstance(p, (list, tuple)) and len(p) >= 2:
-                        x, y = float(p[0]), float(p[1])
-                        if 0 <= x <= 1 and 0 <= y <= 1:
-                            normalized.append((x, y))
-                return normalized[:num_points]
-        except Exception:
-            pass
-
-        # 尝试从文本中提取JSON数组
-        matches = re.findall(r'\[\s*\[\s*\d+\.?\d*\s*,\s*\d+\.?\d*\s*\]\s*(,\s*\[\s*\d+\.?\d*\s*,\s*\d+\.?\d*\s*\]\s*)*\]', output_text)
-        for match in matches:
-            try:
-                points = json.loads(match)
-                normalized = []
-                for p in points:
-                    if isinstance(p, (list, tuple)) and len(p) >= 2:
-                        x, y = float(p[0]), float(p[1])
-                        if 0 <= x <= 1 and 0 <= y <= 1:
-                            normalized.append((x, y))
-                if normalized:
-                    return normalized[:num_points]
-            except Exception:
-                continue
-
-        return []
-    except Exception as e:
-        print(f"   ⚠️ VLM地面参考点检测失败: {e}", flush=True)
-        return []
+        except json.JSONDecodeError:
+            matches = re.findall(
+                r'\[\s*\[\s*\d+\.?\d*\s*,\s*\d+\.?\d*\s*\]'
+                r'\s*(,\s*\[\s*\d+\.?\d*\s*,\s*\d+\.?\d*\s*\]\s*)*\]',
+                output_text,
+            )
+            points = json.loads(matches[-1]) if matches else None
+        if not isinstance(points, list):
+            raise ValueError("response is not a JSON coordinate list")
+        normalized = []
+        for point in points:
+            if not isinstance(point, (list, tuple)) or len(point) < 2:
+                raise ValueError("response contains a malformed coordinate")
+            x, y = float(point[0]), float(point[1])
+            if not (0 <= x <= 1 and 0 <= y <= 1):
+                raise ValueError("response contains coordinates outside [0,1]")
+            normalized.append((x, y))
+        return normalized[:num_points]
+    except Exception as exc:
+        raise RuntimeError(f"Stage2.5 SenseNova floor-point request/schema failure: {exc}") from exc
 
 
 def segment_floor_with_box_prompts(images, sam3_image_model, reference_points_per_frame,
@@ -519,7 +462,7 @@ def _box_fallback_segment(category, video_predictor, session_id, box_provider,
 
     设计约束 (与 mainv3 的"只补不换"约定一致):
       - 只在文本提示返回 0 结果时才调用, 已经能切出的类别完全不受影响
-      - box_provider 抛异常 / 返回空 / 超时, 一律静默返回 [], 退化成原行为
+      - SenseNova API 异常会中断阶段; 只有有效空框响应才退化成原行为
       - 最多试 max_boxes 个框, 避免单类别拖慢整条管线
 
     稳定性三件套 (T4):
@@ -538,10 +481,7 @@ def _box_fallback_segment(category, video_predictor, session_id, box_provider,
     try:
         boxes01 = box_provider(category) or []
     except Exception as e:
-        if verbose:
-            print(f"    [box兜底] {category}: 取框失败 ({type(e).__name__}: {e}), "
-                  f"跳过", flush=True)
-        return []
+        raise RuntimeError(f"SenseNova box fallback failed for {category}: {e}") from e
     if not boxes01:
         return []
 

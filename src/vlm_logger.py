@@ -39,7 +39,7 @@ def vlm_inference(image, model=None, processor=None, prompt="", max_new_tokens=1
     client = model or get_sensenova_client()
     images = list(image) if isinstance(image, (list, tuple)) else [image]
     params = {"max_new_tokens": int(max_new_tokens),
-              "answer_only": caller.startswith("stage1_"),
+              "answer_only": True,
               "temperature": max(float(temperature), 0.01) if do_sample else 0.0}
     try:
         response = client.query_raw(prompt, images=images, params=params)
