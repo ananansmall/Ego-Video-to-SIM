@@ -10,7 +10,7 @@ import tempfile
 import numpy as np
 
 
-def request_votes(work, names, masks, colors):
+def request_support(work, names, masks, colors):
     from PIL import Image
     from tools.infer_relations_scene_graph import create_labeled_frame_image
     from tools.sensenova_client import SenseNovaClient
@@ -22,53 +22,115 @@ def request_votes(work, names, masks, colors):
             i = int(entry["frame_id"])
             if 0 <= i < len(colors) and np.any(entry.get("mask")):
                 visible.setdefault(i, set()).add(uid)
-    missing = set(names)
-    images = []
-    while missing and len(images) < 4 and visible:
-        i = max(visible, key=lambda j: (len(missing & visible[j]), -j))
-        seen = visible.pop(i)
-        if not missing & seen:
-            break
-        image = create_labeled_frame_image(colors[i], sorted(seen), masks, i)
-        path = work / f"scene_{i}.png"
-        Image.fromarray(image).save(path)
-        images.append(str(path))
-        missing -= seen
-    if missing:
-        raise ValueError(f"No labeled evidence for {sorted(missing)}")
     client = SenseNovaClient(model="sensenova-6.8-flash")
-    prompt = ("Return only a JSON object mapping every listed instance ID to its "
-              "direct physical support ID, floor or unknown. No self edges. "
-              "Objects worn on a person's body (watch, bracelet, ring, glove) are not "
-              "supported by any scene object: map them to unknown. Objects only held "
-              "in a hand with no supporting surface: unknown. IDs: "
-              + json.dumps(sorted(names)))
-    votes = []
-    for i in range(2):
+    used = set()
+
+    def select(targets, limit):
+        missing = set(targets)
+        frames = []
+        while missing and len(frames) < limit:
+            candidates = [i for i in visible if i not in used and visible[i] & missing]
+            if not candidates:
+                break
+            i = max(candidates, key=lambda j: (len(missing & visible[j]), len(visible[j]), -j))
+            used.add(i)
+            seen = visible[i]
+            image = create_labeled_frame_image(colors[i], sorted(seen), masks, i)
+            path = work / f"scene_{i}.png"
+            Image.fromarray(image).save(path)
+            frames.append(str(path))
+            missing -= seen
+        return frames, missing
+
+    def ask(label, targets, frames):
+        prompt = ("Return only a JSON object. For each requested ID, identify its direct "
+                  "physical support at first visible placement, before manipulation. "
+                  "Use only an allowed instance ID, floor or unknown. No self edges. "
+                  "Worn objects, hand-held objects without surface contact, or insufficient "
+                  "evidence: unknown. Allowed instances: " + json.dumps(sorted(names))
+                  + ". Return exactly these keys: " + json.dumps(sorted(targets)))
         try:
-            text = client.query_raw(prompt, image_paths=images,
+            text = client.query_raw(prompt, image_paths=frames,
                                     params={"max_tokens": 2048, "answer_only": True})
         finally:
-            (work / f"vote{i}.meta.json").write_text(
-                json.dumps(client.last_response_metadata, indent=2))
-        path = work / f"vote{i}.txt"
-        path.write_text(text)
-        votes.append(path)
-    return votes
+            meta = dict(client.last_response_metadata, targets=sorted(targets),
+                        frames=[Path(f).name for f in frames])
+            (work / f"{label}.meta.json").write_text(json.dumps(meta, indent=2))
+        (work / f"{label}.txt").write_text(text)
+        raw = text.strip()
+        if raw.startswith("```") and raw.endswith("```"):
+            raw = raw[3:-3].strip().removeprefix("json").strip()
+        result = json.loads(raw)
+        if not isinstance(result, dict) or set(result) - set(targets):
+            raise ValueError(f"Unexpected keys in {label}")
+        return result
+
+    # The basic GLB is Y-up. Compare world-space XZ footprints, not local vertices.
+    import trimesh
+    scene = trimesh.load(str(work.parent / "final_scene_basic.glb"), force="scene", process=False)
+    footprints = {}
+    for uid in names:
+        transform, geometry = scene.graph.get(uid)
+        vertices = trimesh.transform_points(scene.geometry[geometry].vertices, transform)
+        xy = vertices[:, [0, 2]]
+        footprints[uid] = (xy.min(axis=0), xy.max(axis=0))
+
+    def issues(mapping):
+        bad = set()
+        for uid in mapping:
+            chain = []
+            node = uid
+            while node in mapping:
+                if node in chain:
+                    bad.update(chain[chain.index(node):])
+                    break
+                chain.append(node)
+                parent = mapping[node]
+                if parent == "floor":
+                    break
+                if not isinstance(parent, str) or parent not in mapping:
+                    bad.add(node)
+                    break
+                lo, hi = footprints[node]
+                plo, phi = footprints[parent]
+                if np.any(np.maximum(lo, plo) > np.minimum(hi, phi) + 0.01):
+                    bad.add(node)
+                node = parent
+        return bad
+
+    frames, missing = select(names, 4)
+    if missing or not frames:
+        raise ValueError(f"No labeled evidence for {sorted(missing)}")
+    mapping = dict.fromkeys(names, "unknown")
+    mapping.update(ask("support", names, frames))
+    bad = issues(mapping)
+    if bad:
+        extra, unseen = select(bad, 2)
+        if extra:
+            mapping.update(ask("review", bad - unseen, extra))
+    unresolved = issues(mapping)
+    (work / "support_check.json").write_text(json.dumps({
+        "flagged": sorted(bad), "unresolved": sorted(unresolved),
+        "horizontal_tolerance_m": 0.01}, indent=2))
+    for uid in unresolved:
+        mapping[uid] = "unknown"
+    path = work / "support_map.json"
+    path.write_text(json.dumps(mapping, indent=2, sort_keys=True))
+    return path
 
 
-def run(output, instances, masks, colors, votes=None):
+def run(output, instances, masks, colors, relation_map=None):
     root = Path(output).resolve()
     work = Path(tempfile.mkdtemp(prefix="a03-", dir=root))
     nodes = {f"{cat}_{i}": item for cat, group in instances.items()
              for i, item in enumerate(group)}
-    if votes is None:
-        votes = request_votes(work, nodes, masks, colors)
+    if relation_map is None:
+        relation_map = request_support(work, nodes, masks, colors)
     solver = Path(__file__).with_name("mobrt_a03.py")
     mobrt = Path(os.environ.get("MOBRT_ROOT", solver.resolve().parents[2] /
                                 "simulation_generation" / "MobRT"))
     subprocess.run([os.environ.get("SCENE_PYTHON") or sys.executable, str(solver),
-                    str(root / "final_scene_basic.glb"), str(work), *map(str, votes),
+                    str(root / "final_scene_basic.glb"), str(work), str(relation_map),
                     "--mobrt", str(mobrt)], check=True, timeout=600)
     transforms = json.loads((work / "transforms_before_after.json").read_text())
     graph = json.loads((work / "relations.json").read_text())["relations"]

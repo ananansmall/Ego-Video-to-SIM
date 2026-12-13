@@ -10,7 +10,7 @@ import argparse
 parser=argparse.ArgumentParser(description="Run isolated MobRT A03 on RAS Stage 3 Y-up GLB")
 parser.add_argument("glb",type=Path)
 parser.add_argument("out",type=Path)
-parser.add_argument("votes",type=Path,nargs="+")
+parser.add_argument("relation_map",type=Path)
 parser.add_argument("--mobrt",type=Path,required=True)
 args=parser.parse_args()
 INPUT=args.glb.resolve()
@@ -89,18 +89,12 @@ def main():
  src=trimesh.load(str(INPUT),force="scene")
  node_names=sorted(n for n in src.graph.nodes_geometry if n!="grid_z0")
  expected=set(node_names)
- votes=[]
- for path in args.votes:
-  raw=path.read_text().strip()
-  if raw.startswith("```json") and raw.endswith("```"):raw=raw[7:-3]
-  vote=json.loads(raw)
-  if set(vote)!=expected:raise ValueError("GLB / parent ID mismatch")
-  for k,p in vote.items():
-   if not isinstance(p,str) or p not in expected | {"floor","unknown"} or p==k:
-    raise ValueError(f"Invalid support {k} -> {p}")
-  votes.append(vote)
- if len(set(p.resolve() for p in args.votes))<2 or any(v!=votes[0] for v in votes):
-  raise ValueError("Need two agreeing parent maps")
+ mapping=json.loads(args.relation_map.read_text())
+ if not isinstance(mapping,dict) or set(mapping)!=expected:
+  raise ValueError("GLB / parent ID mismatch")
+ for k,p in mapping.items():
+  if not isinstance(p,str) or p not in expected | {"floor","unknown"} or p==k:
+   raise ValueError(f"Invalid support {k} -> {p}")
  # Only components rooted at the floor can be settled. Retain all other
  # meshes at their observed poses, including descendants of unknown roots.
  depths={}
@@ -111,12 +105,12 @@ def main():
    if cursor in chain:
     raise ValueError(f"Support cycle: {chain + [cursor]}")
    chain.append(cursor)
-   cursor=votes[0][cursor]
+   cursor=mapping[cursor]
   if cursor=="floor":
    depths[uid]=len(chain)-1
  unresolved=sorted(expected-set(depths))
  rels={k:{"relation":"unresolved" if k in unresolved else "supported by","parent":p}
-       for k,p in votes[0].items()}
+       for k,p in mapping.items()}
  if not depths:raise ValueError("No floor-rooted support component")
  if not unresolved and max(depths.values())==0:raise ValueError("No object support edges")
  A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1]],float)
@@ -129,7 +123,7 @@ def main():
   m.apply_transform(Ainv)
   c=np.asarray(m.bounds.mean(axis=0),float)
   local=m.copy();local.vertices=np.asarray(local.vertices,dtype=np.float64)-c
-  objs[uid]=SceneObject(uid=uid,task_role="target" if votes[0][uid]!="floor" else "support",
+  objs[uid]=SceneObject(uid=uid,task_role="target" if mapping[uid]!="floor" else "support",
        resource=MemoryResource(local),pose=Pose(c,np.array([1.,0.,0.,0.])),scale=1.0)
   initial[uid]=world_mesh(objs[uid])
   input_node_transforms[uid]=trans.tolist()
@@ -218,8 +212,8 @@ def main():
   "floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
   "solve_seconds":solve_elapsed,"total_elapsed_seconds":time.perf_counter()-t0,
   "objects":metrics,"transforms_before_after_path":str(OUT/"transforms_before_after.json"),
-  "source":[sha(v) for v in args.votes],
-  "complete_votes":len(votes),
+  "source":[sha(args.relation_map)],
+  "relation_map":str(args.relation_map),
   "units":"same numeric RAS/MobRT scene coordinates as the Stage3 basic GLB; no new global transform"}
  savej(OUT/"metrics.json",mdata)
  print(json.dumps({"status":mdata["status"],"objects":len(objs),"sdf_seconds":sdf_elapsed,"solve_seconds":solve_elapsed,"output":str(path),"sha256":sha(path)},ensure_ascii=False),flush=True)

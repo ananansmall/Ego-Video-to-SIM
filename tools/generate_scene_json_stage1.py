@@ -2794,6 +2794,8 @@ def main():
                         default=f'./temp_frames_stage2_{os.getpid()}',
                         help='临时帧目录 (默认按 PID 隔离, 避免多进程并发时互相覆盖)')
     parser.add_argument('--centroid_dist_thre', type=float, default=0.15, help='3D去重质心距离阈值/米')
+    parser.add_argument("--defer_support", action="store_true",
+                        help="Discover categories only. Resolve support per instance in A03.")
     parser.add_argument('--use_sam', type=str, default='auto', choices=['auto', 'yes', 'no'], help='SAM3 floor/wall分割')
     parser.add_argument('--supplementary_detect', action='store_true', default=True, help='启用点云补充检测（发现远端大物体）')
     parser.add_argument('--no_supplementary_detect', action='store_true', default=False, help='禁用点云补充检测')
@@ -3022,11 +3024,15 @@ def main():
             except Exception as e:
                 print(f"   ⚠️  点云补充检测失败: {e}", flush=True)
 
-        # Step 7: 第二次VLM调用 — 关系判断（独立prompt）
-        final_objects = vlm_judge_relationships(
-            unique_objects, sam_results, frame_paths_with_indices, model, processor,
-            all_detections=all_detections
-        )
+        if args.defer_support:
+            final_objects = {name: "unknown" for name in
+                             (merge_synonyms(obj["name"]) for obj in unique_objects)
+                             if name and name not in FILTER_CATEGORIES}
+            print("Stage1: support deferred to MobRT A03", flush=True)
+        else:
+            final_objects = vlm_judge_relationships(
+                unique_objects, sam_results, frame_paths_with_indices, model, processor,
+                all_detections=all_detections)
 
         # 清理VLM模型
         del model
