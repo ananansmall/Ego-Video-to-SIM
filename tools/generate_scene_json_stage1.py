@@ -2790,6 +2790,8 @@ def main():
     # 临时帧目录按 PID 隔离: 硬编码路径在多进程并发(如双卡并行跑不同场景)时会被
     # 另一进程清理/覆盖, 实测报 FileNotFoundError: temp_frames_stage2/frame_000_vid1.jpg
     # (丢帧, 异常虽被捕获但可能导致漏检)。加 PID 后各进程互不干扰。
+    parser.add_argument("--run_local_frames", action="store_true",
+                        help="Isolate saved and temporary frames in the current output directory")
     parser.add_argument('--temp_dir', type=str,
                         default=f'./temp_frames_stage2_{os.getpid()}',
                         help='临时帧目录 (默认按 PID 隔离, 避免多进程并发时互相覆盖)')
@@ -2819,6 +2821,9 @@ def main():
     if args.output_dir is None:
         args.output_dir = os.path.dirname(os.path.abspath(args.output_json))
     set_vlm_log_dir(args.output_dir)
+    if args.run_local_frames:
+        import tempfile
+        args.temp_dir = tempfile.mkdtemp(prefix="stage1-frames-", dir=args.output_dir)
 
     if args.vlm_checkpoint is None:
         args.vlm_checkpoint = API_VLM_MODEL
@@ -3052,7 +3057,7 @@ def main():
             os.path.dirname(os.path.abspath(__file__)),
             "..", "assets", "key_frames", video_stem
         )
-        keyframes_out_dir = os.path.normpath(keyframes_out_dir)
+        keyframes_out_dir = args.output_dir if args.run_local_frames else os.path.normpath(keyframes_out_dir)
         os.makedirs(keyframes_out_dir, exist_ok=True)
 
         import shutil

@@ -308,8 +308,9 @@ def run_stage1(input_video, output_path, vlm_checkpoint, max_frames_stage1=12, v
     cmd = [
         sys.executable, "-m", "tools.generate_scene_json_stage1",
         "--input_video", input_video,
-        "--output_json", stage1_json,
-        "--output_dir", keyframes_dir,
+        "--output_json", os.path.abspath(stage1_json),
+        "--output_dir", os.path.abspath(keyframes_dir),
+        "--run_local_frames",
         "--vlm_checkpoint", vlm_checkpoint,
         "--max_frames", str(max_frames_stage1),
         "--vggt_max_frames", str(vggt_max_frames),
@@ -334,34 +335,8 @@ def run_stage1(input_video, output_path, vlm_checkpoint, max_frames_stage1=12, v
     with open(stage1_json, 'r', encoding='utf-8') as f:
         categories_and_relations = json.load(f)
 
-    # 同步 keyframes: generate_scene_json_stage1 将关键帧保存到
-    # assets/key_frames/{scene_id}/，需要同步到 {output_path}/keyframes/
-    # 以便后续 refine_other_objects_relations 和 refine_inter_object_placement 使用
-    source_keyframes = os.path.join(REPO_ROOT, "assets", "key_frames", scene_id)
-    target_keyframes = os.path.join(output_path, "keyframes")
-    if os.path.isdir(source_keyframes) and not os.path.isdir(target_keyframes):
-        import shutil
-        shutil.copytree(source_keyframes, target_keyframes)
-        print(f"   📋 同步 keyframes: {source_keyframes} → {target_keyframes}", flush=True)
-    elif os.path.isdir(source_keyframes) and os.path.isdir(target_keyframes):
-        # 目标已存在，检查是否缺少 metadata
-        src_meta = os.path.join(source_keyframes, "keyframes_metadata.json")
-        dst_meta = os.path.join(target_keyframes, "keyframes_metadata.json")
-        if os.path.exists(src_meta) and not os.path.exists(dst_meta):
-            import shutil
-            shutil.copy2(src_meta, dst_meta)
-            print(f"   📋 补充 keyframes_metadata.json → {target_keyframes}", flush=True)
-        # 补充缺失的帧图片
-        for fname in os.listdir(source_keyframes):
-            src_f = os.path.join(source_keyframes, fname)
-            dst_f = os.path.join(target_keyframes, fname)
-            if os.path.isfile(src_f) and not os.path.exists(dst_f):
-                import shutil
-                shutil.copy2(src_f, dst_f)
-                print(f"   📋 补充帧: {fname} → {target_keyframes}", flush=True)
-    elif not os.path.isdir(source_keyframes) and not os.path.isdir(target_keyframes):
-        print(f"   ⚠️ keyframes 目录不存在: {source_keyframes} 和 {target_keyframes}", flush=True)
-        print(f"   ⚠️ 后续 VLM 帧投票可能无法使用 keyframes 来源", flush=True)
+    if not os.path.isfile(os.path.join(keyframes_dir, "keyframes_metadata.json")):
+        raise FileNotFoundError(f"Missing run-local Stage 1 metadata: {keyframes_dir}")
 
     print(f"✅ Stage 1 完成: {len(categories_and_relations)} 个物体 ({time.time()-_s1_start:.1f}s)", flush=True)
     for name, rel in sorted(categories_and_relations.items()):
