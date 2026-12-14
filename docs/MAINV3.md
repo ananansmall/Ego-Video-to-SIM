@@ -105,3 +105,33 @@ CASE_ID 应包含数据集、视频编号和源文件摘要。仿真优先使用
 输出统一位于 agent合集/测试仿真agent/test/output/日期/批次/数据集_编号_摘要/。记录代码提交、源 SHA256、采样映射、命令、日志、失败阶段和媒体路径。失败保留原目录，重试使用新目录。报告追加到该 agent 的 report/REPORT.md。只将验证过的组件登记到 success。
 
 [历史调用约定](PIPELINE_CONTRACT.md) 与 [历史复跑记录](PIPELINE_VERIFICATION.md) 用于追溯。旧版 mainv2 文档、设计草案与早期物理流程不能直接当作 V3 操作步骤。
+
+## Real2SimGripper 的 A1 交付
+
+在测试仿真 agent 根目录启动。先检查同片同源完整包，已有合格包不跑重建。以下命令会向 SenseNova 发送必要帧，仅限明确授权的原片。每次新建 RUN，包装器使用 RUN，场景输出必须是 RUN/ras。示例 50 帧沿用夹爪建图默认值，不能替代逐帧手部跟踪。
+
+```bash
+set -euo pipefail
+RAS=$(realpath ../../ReplicateAnyScene)
+VIDEO="$RAS/assets/example/2chair-bottle.mp4"
+DAY=$(date +%F)
+mkdir -p "$PWD/test/output/$DAY"
+RUN=$(mktemp -d "$PWD/test/output/$DAY/2chair-a1-XXXXXX")
+mkdir -p "$RUN/logs"
+echo "$RUN"
+bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_path "$RUN/ras" \
+  --vggt_model vggt_omega --max_frames 50 --max_frames_stage1 4 \
+  --use_api_vlm --vlm_checkpoint sensenova-6.8-flash --stage5_method mobrt \
+  --enable_mobrt --no_asset_reuse --export_agent1 2>&1 | tee "$RUN/logs/mainv3.log"
+```
+
+1. Stage 2 在重力变换前将同一次 Omega 的 source_frames、w2c、K_mean、depth、rgb、confidence、points 保存到 ras_map/ras_raw.npz。帧号为解码后实际采样索引。不能从已对齐 PLY 猜回原始置信度。
+2. Stage 5 导出 ras/final_scene.glb，与 ras/final_scene_stage5.glb 字节一致。ras/coordinate_alignment.json 用于将原始地图转至场景坐标，避免重复变换。查看 ras/relations_scene_graph.json 以及原片回投，确定瓶子和实际支撑 ID。
+3. agent1_manifest.json 记录视频和文件摘要。该文件在 view 和物理验收前生成，pending 只表示交付待核。另查 ras/view/render_case.json 和本跑次物理 check.json。partial、缺帧、原片不符、坐标不符均不可登记成功。
+4. 夹爪测试在自己的新 RUN 中按相同相对路径只读链接 ras_map、ras 和清单，校验摘要。用清单中的 VIDEO 在 Real2SimGripper 根目录按 docs/agent2/hand_hoi_setup.md 激活环境后执行以下命令。不要重复执行 ras_map 或 ras_mainv3。若公共入口要求额外来源凭证则记录缺项，不伪造缓存标记。
+
+```bash
+"$R1_PY" pipeline/video_to_r1.py --video "$VIDEO" --out "$RUN" --hand-source vidihand2 --stages ef3r vidihand2 register
+```
+
+检查 registration/registration.json、registered_hands.npz、registered_cameras.npz。留出误差上限 50 mm 和 8°，另查双手身份、米制尺度、相机方向和接触窗口。A1 抓放预测仅作候选。通过后另派 A3。双椅、三椅 7MwMMB 与 R Chair 分开记录。

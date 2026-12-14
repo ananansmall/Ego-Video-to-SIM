@@ -560,7 +560,7 @@ def _stage2_geocalib_crosscheck(input_video, predictions, selected_R, selected_t
 
 def run_stage2(input_video, output_path, categories_and_relations, max_frames=120,
                vggt_model_type="vggt", vlm_checkpoint=None,
-               geocalib_crosscheck=False, geocalib_crosscheck_cache=None):
+               geocalib_crosscheck=False, geocalib_crosscheck_cache=None, export_agent1=False):
     """
     Stage 2: VGGT 3D重建 + SAM3空间去重 (与main.py一致)
 
@@ -607,11 +607,15 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         # --vggt_resolution: 官方 loader 的 image_resolution 参数 (默认 512=
         # 官方 balanced 预处理)。调高可提升小物体的 token 分辨率, 代价是
         # 显存 ~1.6x/2.4x(attention)。
+        sampled_ids = [] if export_agent1 else None
         frames = load_vggt_omega_frames(
-            input_video, max_frames,
+            input_video, max_frames, source_frames=sampled_ids,
             image_resolution=getattr(args, "vggt_resolution", 512) or 512).to(device)
         vggt_model = load_vggt_omega_model().to(device)
         vggt_prediction_results = vggt_omega_predict(frames, vggt_model)
+        if export_agent1:
+            from tools.agent1_export import save_raw
+            save_raw(output_path, input_video, sampled_ids, vggt_prediction_results)
     elif vggt_model_type == "vggt4d":
         from src.vggt4d_predict import load_vggt4d_frames
         frames = load_vggt4d_frames(input_video, max_frames).to(device)
@@ -2403,7 +2407,7 @@ def main(args):
     _t2 = time.time()
     vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks = run_stage2(
         args.input_video, args.output_path, categories_and_relations,
-        max_frames=args.max_frames, vggt_model_type=args.vggt_model,
+        max_frames=args.max_frames, vggt_model_type=args.vggt_model, export_agent1=args.export_agent1,
         vlm_checkpoint=vlm_checkpoint,
         geocalib_crosscheck=(getattr(args, "stage2_geocalib_crosscheck", False) or
                              bool(getattr(args, "stage2_geocalib_cache", None))),
@@ -2826,6 +2830,9 @@ def main(args):
     else:
         glb_path = os.path.join(args.output_path, "final_scene_basic.glb")
 
+    if args.export_agent1:
+        from tools.agent1_export import publish
+        publish(args.output_path, args.input_video, glb_path)
     run_view_posthook(args, glb_path)
 
     total_time = time.time() - total_start
@@ -2935,7 +2942,15 @@ if __name__ == "__main__":
 
     parser.add_argument("--enable_mobrt", action="store_true",
                         help="Validate the Stage 5 GLB with the optional MobRT simulation backend")
+    parser.add_argument("--export_agent1", action="store_true",
+                        help="Write Real2SimGripper inputs under a fresh RUN/ras and RUN/ras_map")
     args = parser.parse_args()
+    if args.export_agent1:
+        if not (args.input_video and os.path.isfile(args.input_video) and args.output_path
+                and args.vggt_model == "vggt_omega" and args.enable_stage5 and args.stage5_method == "mobrt"):
+            parser.error("--export_agent1 requires a video, RUN/ras, vggt_omega and MobRT Stage 5")
+        from tools.agent1_export import check_destination
+        check_destination(args.output_path)
     if args.enable_stage5 and args.stage5_method == "mobrt" and args.enable_physics_validation:
         parser.error("Use --enable_mobrt for SAPIEN or select --stage5_method scene_graph for legacy physics validation")
     if args.enable_mobrt and not (args.input_video and args.enable_stage5):

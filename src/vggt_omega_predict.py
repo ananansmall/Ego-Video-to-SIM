@@ -35,7 +35,7 @@ def load_vggt_omega_model(checkpoint_path=CHECKPOINT_PATH):
     return model
 
 
-def load_vggt_omega_frames(video_path, max_frames, image_resolution=512):
+def load_vggt_omega_frames(video_path, max_frames, image_resolution=512, *, source_frames=None):
     """
     从视频/图片文件夹中提取帧并进行 VGGT-Omega 预处理。
 
@@ -66,6 +66,8 @@ def load_vggt_omega_frames(video_path, max_frames, image_resolution=512):
             images = [os.path.join(video_path, images[i]) for i in indices]
         else:
             images = [os.path.join(video_path, img) for img in images]
+        if source_frames is not None:
+            source_frames.extend(int(i) for i in (indices if 0 < max_frames < total_frames else range(total_frames)))
         return load_and_preprocess_images(images, image_resolution=image_resolution)
     else:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -79,7 +81,7 @@ def load_vggt_omega_frames(video_path, max_frames, image_resolution=512):
                 stderr=subprocess.DEVNULL,
                 check=True,
             )
-            return load_vggt_omega_frames(temp_dir, max_frames, image_resolution=image_resolution)
+            return load_vggt_omega_frames(temp_dir, max_frames, image_resolution=image_resolution, source_frames=source_frames)
 
 
 def unproject_depth_to_world_points(depth_map, extrinsic, intrinsic):
