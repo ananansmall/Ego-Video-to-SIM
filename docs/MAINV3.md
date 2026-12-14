@@ -135,3 +135,15 @@ bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_pa
 ```
 
 检查 registration/registration.json、registered_hands.npz、registered_cameras.npz。留出误差上限 50 mm 和 8°，另查双手身份、米制尺度、相机方向和接触窗口。A1 抓放预测仅作候选。通过后另派 A3。双椅、三椅 7MwMMB 与 R Chair 分开记录。
+
+## Agent1 二十例定位与调用
+
+服务器 SRC 为 `/mnt/data_8THDD/lza/workspace/robot_world_ws/src`，RAS 为 `$SRC/ReplicateAnyScene`，A 为 `$SRC/agent合集/测试仿真agent`。本轮 B 为 `$A/test/output/2026-12-14/agent1-twenty-01`。读取 `$B/manifest.json` 的 cases，以 case_id 选行，核对 source_video 与 source_video_sha256。缺源先读 `$RAS/view/cases.json` 的 source_frame_evidence.source_video 和 source_sha256。禁止按文件名或仅按 media_sources 断言丢失。
+
+- omega_2chair  `/mnt/data_8THDD/lza/workspace/robot_world_ws/src/ReplicateAnyScene/assets/example/2chair-bottle.mp4`  SHA256 `b66e5b8d2b1fa8a00da25031cffcf75c584add279f48f515dc6f75ca629ca355`
+- omega_3chair  `/mnt/data_8THDD/lza/workspace/robot_world_ws/src/ReplicateAnyScene/assets/example/3chair-bottle.mp4`  SHA256 `b258a5cafa37590e528c9218987c9a923cbdcec47c6c107ed5584cf98f335c5b`
+- omega_weixin  `/mnt/data_8THDD/lza/workspace/robot_world_ws/src/ReplicateAnyScene/assets/weixin_195833_224_small.mp4`  SHA256 `a76c626689c810f191eb619812a1721b26337cf33afb13588d3edefc51bece7e`
+
+- R 路线按 MAINV3.md 的 --export_agent1 示例调用，令 RUN=$B/案例ID/R，包装器使用 RUN，输出参数为 RUN/ras。目录已有内容先核进程及日志，不重复启动。重试另建目录登记到清单。视频经 6.8 识别、Omega 建图、重力对齐、SAM3 分割、SAM3D 或点云建模、尺度与初始位姿校准形成 ras/final_scene_basic.glb。支撑图经原生 A03 几何调整导出 ras/final_scene_stage5.glb 与 ras/final_scene.glb，再由 view/render_case.py 调用 SAPIEN。原始地图为 RUN/ras_map/ras_raw.npz，清单为 RUN/agent1_manifest.json。布局查 RUN/ras/a03-*/metrics.json，物理查 RUN/cache/sandbox/**/scene_checks/*/check.json，媒体查 RUN/ras/view/。有地图不等于最终交付。
+- M 路线根目录为 $B/案例ID/M。从授权原视频取一张有确切帧号的参考图，按任务书调用 $SRC/simulation_generation/MobRT/src/mobrt/scripts/pipelines/A_scene_synthesis/run_reconstruction.py。01 解析、02 按 body_type 分派、03 布局、04 导出 native_export/task.json 和 native_export/scene/{scene_cfg.yaml,task_roles.json}。依据 MobRT 的 src/mobrt/pipelines/scene_synthesis/reconstruct/acquire_assets/manager.py 与 config/02_acquire_assets.yaml，配置了生成器的刚体直接生成，关节物体走检索。没有通用检索失败转生成。若要求库优先，先核同源现成资产包，未支持的逐件检索策略交回协调者。原生单图场景默认 scene_only，完成同视频映射与独立验收后才可交接。原生导出不等于通过 SAPIEN。
+- 原页为 $RAS/view/index.html → scenes.html，登记前检查 GLB 哈希和仿真来源，运行 python3 view/refresh_view.py。资产、布局、物理、视频配准分别标记。
