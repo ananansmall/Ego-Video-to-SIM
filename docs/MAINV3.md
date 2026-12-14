@@ -1,5 +1,41 @@
 # RAS mainv3 使用与验收
 
+## Agent 1 唯一主管线与成果复用
+
+**先查成果，再决定是否需要计算。** Agent 1 是 RAS 在项目中的职责名。唯一视频生成入口为本仓库 mainv3.py。测试仿真 agent 负责核对、调用和验收同一实现。tools/run_ras.sh 是环境启动器，--export_agent1 是同一次建图的交付开关，均不构成第二条管线。下文完整生成命令仅供确需新建且已派发的场景使用，不能作为接手默认动作。
+
+| 已接入主线的位置 | 负责内容 |
+|---|---|
+| mainv3.run_stage1 → tools/generate_scene_json_stage1.py | 默认视频经 SenseNova 6.8 Flash 识别，类别与帧证据落盘。支撑关系留给 A03 |
+| run_stage2 → src/vggt_omega_predict.py、src/object_segmentation.py | Omega 重建、重力对齐、SAM3 分割。开启导出时 tools/agent1_export.py 从同一次预测保留原始地图 |
+| run_stage3、src/pick_place_detector.py、src/egofound_pick_place.py | 资产、首次摆放、抓放候选。tools/rescale_meshes_by_pointcloud.py 检查相对尺寸 |
+| tools/stage5_a03.py → tools/mobrt_a03.py | 默认 mobrt。6.8 看带实例 ID 的帧，先判断一次，异常才补帧。按支撑层级调整已有资产 |
+| tools/agent1_export.py、run_view_posthook → view/render_case.py | 交付最终 GLB 和身份清单，按开关执行 SAPIEN 和渲染。已有回放直接读取 |
+
+旧 tools/asset_reuse.py 按类别导入历史网格。mainv3 中只有 stage5_method 不等于 mobrt 且未禁用时才调用。它不负责本节的同源成果复用。禁止从别的场景按名称拼入网格或位姿。
+
+### 已验证成果登记（在本表原位维护）
+
+以下路径以服务器 src/agent合集/测试仿真agent 为根，B = test/output/2026-12-14/agent1-twenty-01。实物保持原路径，通过此表读取。表中局部通过不代表端到端通过。
+
+| 案例与身份 | 直接读取 | 已验证范围与缺口 |
+|---|---|---|
+| RCH / R Chair / 双椅 / omega_2chair，RAS assets/example/2chair-bottle.mp4，SHA256 b66e5b8d2b1fa8a00da25031cffcf75c584add279f48f515dc6f75ca629ca355 | success/2chair-bottle_old-candidate/ 下的 input.json、scene.glb、comparison.mp4、check.json | vv16a9 五刚体局部接触通过。源相机深度差 0.4276 m，旧展示 GLB 与物理 GLB 不同。直接用原回放，缺配准证据单列，不重建 |
+| 三椅 / omega_3chair | success/2026-12-12-3chair-contact-only/ 下的 color_asset_manifest.json、comparison.mp4、source_camera_replay.mp4 | 彩色材质与接触对照。瓶子手动抬高约 7 cm，不能标自动通过 |
+| HOI4D 112 | success/2026-12-12-6.8-a03/112-a03/metrics.json | 仅瓶子释放接触 600/600，禁止混用手调版 |
+| HOI4D 092 / grip_092_C9，源 SHA256 前缀 e006b7548787 | B/grip_092_C9/R_sourcefix/ 下的 agent1_manifest.json、ras_map/ras_raw.npz、ras/final_scene.glb、ras/view/media/simulation/ | 使用修正来源的这一份。七件物理检查通过。剪刀形状、初始摆放、相对尺度和交互归属待修，不得用旧 R 替换 |
+
+更多局部证据见 [原成果索引](../../agent合集/测试仿真agent/success/README.md)。100、116 可复用现有 GLB 与失败回放，不认作物理成功。082 为离线局部布局，121 已有点云。新开批次不会注销旧成果。
+
+### 每次接手与交回
+
+1. 查本表、原成果索引、当前报告、实际进程及该案例原片 SHA256。核对同一跑次的采样、坐标、实例、模型和产物摘要。按模块复用，不把同名当同源。未登记先查该例记录，不自动判为未运行。
+2. 有成片直接看，缺媒体才调用下文渲染入口。只缺接口时先核原始数据，能无损补交就不重新推理。缺原始数据或版本不兼容时明确记录最早缺项、影响和最低补算范围，等待单独派发。已有进程不得重复启动。
+3. 测试成功后，协调者把可泛化修复合入原有 RAS 模块，更新上表的源身份、代码版本、证据路径、验收范围和未决项。实验证据与人工修正保留原位，不能把试验脚本另立为生产入口。失败只追加报告。角色任务书只派发本次差量，禁止复制另一套流程。
+
+
+**A1 尺度边界**　只交付资产与点云统一的相对尺度、原始相机和源帧映射。按场景单位列逐实例尺寸、网格与点云尺寸比、校准是否通过和拒绝原因。全局米制换算和验证归 A2，缺少米制因子不阻塞 A1 交付。禁止把相对数值直接标为米。
+
 [测试仿真角色和固定调用](../../agent合集/测试仿真agent/README.md) · [实景对齐](plan/scene-validation.md) · [查看器](../view/README.md)
 
 本版保存已运行的代码和已知失败。入口为仓库根目录的 `mainv3.py`。历史样例的成功项不能替代当前提交的独立复跑。

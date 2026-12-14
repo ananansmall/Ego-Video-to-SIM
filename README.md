@@ -1,5 +1,7 @@
 # Ego-centric-Video-to-Simulation: ReplicateAnyScene Module
 
+> **当前 V3 入口**　[主管线、开关、渲染与验收](docs/MAINV3.md)。下方旧版本命令及设计资料保留供追溯，使用 mainv3 时以入口和实际参数为准。
+
 > **Based on**: [ReplicateAnyScene](https://github.com/xiac20/ReplicateAnyScene) - Zero-Shot Video-to-3D Composition via Textual-Visual-Spatial Alignment
 >
 > **Paper**: [arXiv:2604.10789](https://arxiv.org/abs/2604.10789)
