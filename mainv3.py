@@ -2834,6 +2834,9 @@ def main(args):
         from tools.agent1_export import publish
         publish(args.output_path, args.input_video, glb_path)
     run_view_posthook(args, glb_path)
+    if args.export_agent1:
+        from tools.agent1_export import record_checks
+        record_checks(args.output_path)
 
     total_time = time.time() - total_start
     print("\n" + "=" * 70, flush=True)
@@ -2945,7 +2948,12 @@ if __name__ == "__main__":
     parser.add_argument("--export_agent1", action="store_true",
                         help="Write Real2SimGripper inputs under a fresh RUN/ras and RUN/ras_map")
     args = parser.parse_args()
+    # RUN/ras is the standard Agent 1 destination, including scripted launches.
+    if args.input_video and args.output_path and os.path.basename(os.path.abspath(args.output_path)) == "ras":
+        args.export_agent1 = True
     if args.export_agent1:
+        if args.enable_stage4:
+            parser.error("Agent 1 requires Stage 5 as the final scene; disable Stage 4")
         if not (args.input_video and os.path.isfile(args.input_video) and args.output_path
                 and args.vggt_model == "vggt_omega" and args.enable_stage5 and args.stage5_method == "mobrt"):
             parser.error("--export_agent1 requires a video, RUN/ras, vggt_omega and MobRT Stage 5")

@@ -50,7 +50,7 @@ def publish(output, video, glb):
     graph = json.loads((ras / "relations_scene_graph.json").read_text())
     paths = ["ras_map/ras_raw.npz", "ras/coordinate_alignment.json",
              "ras/relations_scene_graph.json", "ras/final_scene_stage5.glb"]
-    for optional in ("pick_place_frames.json", "dynamic_detection_status.json"):
+    for optional in ("point_cloud.ply", "all_instances.pkl", "pick_place_frames.json", "dynamic_detection_status.json"):
         if (ras / optional).is_file():
             paths.append("ras/" + optional)
     hashes = {key: digest(root / key) for key in paths}
@@ -63,3 +63,37 @@ def publish(output, video, glb):
     tmp = root / "agent1_manifest.partial"
     tmp.write_text(json.dumps(source, indent=2))
     tmp.rename(root / "agent1_manifest.json")
+
+
+def record_checks(output):
+    """Attach automatic evidence without signing off visual quality."""
+    ras = Path(output).resolve()
+    path = ras.parent / "agent1_manifest.json"
+    doc = json.loads(path.read_text())
+    report = ras / "view/render_case.json"
+    view = json.loads(report.read_text()) if report.is_file() else {}
+    sim = (view.get("media") or {}).get("simulation") or {}
+    glb = doc["files"]["ras/final_scene.glb"]
+    if sim and (sim.get("source_video_sha256") != doc["video_sha256"]
+                or sim.get("glb_sha256") != glb
+                or digest(ras / "final_scene.glb") != glb):
+        raise ValueError("Simulation source differs from Agent 1 export")
+    checks = {k: sim.get(k) for k in ("native_check_passed", "source_view_check_passed")}
+    doc["checks"] = dict(checks, simulation=sim.get("status", "missing"), visual="pending")
+    review_path = sim.get("review_json")
+    review = json.loads(Path(review_path).read_text()) if review_path and Path(review_path).is_file() else {}
+    issues = review.get("issues") or {}
+    doc["checks"]["issues"] = issues
+    missing_camera = review.get("source_views") == "missing_source_calibration"
+    doc["checks"]["source_calibration_missing"] = missing_camera
+    failed = checks["native_check_passed"] is False or (
+        checks["source_view_check_passed"] is False and
+        (not missing_camera or bool(set(issues) - {"source_camera"})))
+    doc["acceptance"] = ("failed" if failed else "incomplete" if missing_camera else
+                         "review_required" if all(v is True for v in checks.values())
+                         and sim.get("status") == "rendered" else "incomplete")
+    if report.is_file():
+        doc["files"]["ras/view/render_case.json"] = digest(report)
+    tmp = path.with_suffix(".partial")
+    tmp.write_text(json.dumps(doc, indent=2))
+    tmp.replace(path)
