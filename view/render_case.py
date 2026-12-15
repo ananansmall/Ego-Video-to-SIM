@@ -624,6 +624,21 @@ def isolated_mobrt_root(run_dir: Path) -> Path:
     return destination
 
 
+def link_source_camera(run_dir: Path, sim_input: Path) -> int:
+    """Expose aligned RAS cameras under MobRT's --ras-dir without copying frames."""
+    rgb = {p.stem for p in (run_dir / "color").glob("*")
+           if p.stem.isdecimal() and p.suffix.lower() in {".png", ".jpg", ".jpeg"}}
+    ids = rgb.intersection(p.stem for p in (run_dir / "extrinsics").glob("*.txt"))
+    for name in ("intrinsic.txt", "extrinsics", "color"):
+        source, target = run_dir / name, sim_input / name
+        if target.exists() or target.is_symlink():
+            if target.resolve() != source.resolve():
+                raise ValueError(f"Conflicting simulation camera input: {target}")
+        elif source.exists():
+            target.symlink_to(source.resolve(), target_is_directory=source.is_dir())
+    return len(ids) if (run_dir / "intrinsic.txt").is_file() else 0
+
+
 def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: dict[str, Any],
                    glb: Path, glb_hash: str, audit: dict[str, Any],
                    acceptance: dict[str, Any] | None, simulation_dir: Path | None,
@@ -648,6 +663,8 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
 
     sim_input = run_dir / "view/.cache/simulation_input"
     sim_input.mkdir(parents=True, exist_ok=True)
+    matched_views = link_source_camera(run_dir, sim_input)
+    print(f"Matched RAS camera frames: {matched_views}", flush=True)
     for source, target in ((glb, sim_input / glb.name),
                             (Path(audit["relationship_graph"]), sim_input / "relations_scene_graph.json")):
         if target.exists() or target.is_symlink():
