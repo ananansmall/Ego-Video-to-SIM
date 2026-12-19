@@ -674,6 +674,10 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
             target.symlink_to(source.resolve())
     sandbox = isolated_mobrt_root(run_dir)
     env = os.environ.copy()
+    policy = os.environ.get("RAS_IMPORT_POSE", "refit")
+    if policy not in ("stage5", "refit"):
+        raise ValueError("RAS_IMPORT_POSE must be stage5 or refit")
+    env["RAS_IMPORT_POSE"] = policy
     env["MOBRT_ROOT"] = str(sandbox)
     env["SCENE_PYTHON"] = str(settings["python"])
     tmp = run_dir / "tmp"
@@ -701,7 +705,7 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
     if output is None:
         return None, None, {
             "status": "failed", "reason": "original MobRT runner produced no scene-check directory",
-            "command": command, "exit_code": process.returncode, "log": str(log_path),
+            "command": command, "import_pose": policy, "exit_code": process.returncode, "log": str(log_path),
             "source_video_sha256": source_hash, "source_frame_count": video_probe["frame_count"],
             "camera_indices": camera_ids, "camera_index_source": camera_index,
             "glb_sha256": glb_hash, "relationship_graph_sha256": audit["relationship_graph_sha256"],
@@ -713,7 +717,7 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
                 if (output / name).is_file()), None)
     return (mp4.resolve() if mp4.is_file() else None, gif.resolve() if gif else None, {
         "status": "rendered" if check and mp4.is_file() else "failed",
-        "command": command, "exit_code": process.returncode, "log": str(log_path),
+        "command": command, "import_pose": policy, "exit_code": process.returncode, "log": str(log_path),
         "output_dir": str(output.resolve()), "elapsed_seconds": round(time.time() - start, 3),
         "source_video_sha256": source_hash, "source_frame_count": video_probe["frame_count"],
         "accepted_source_frame_count": (acceptance.get("source") or {}).get("total_frames") if acceptance else None,

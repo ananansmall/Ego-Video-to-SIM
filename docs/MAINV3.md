@@ -186,3 +186,6 @@ bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_pa
 
 ### Agent 1 标准交付与复核（2026-12-15）
 新视频输出到全新 RUN/ras 自动开启 --export_agent1。标准命令仍显式带 --export_agent1 --enable_mobrt。其他输出路径没有自动导出。Stage 5 发布后先记 pending，view 完成后更新同一清单的 checks。failed 表示自动检查发现问题，incomplete 表示证据不足，review_required 仍须人工检查物体完整性、首帧、颜色、点云贴合。渲染中断时待核对，不能凭文件存在判通过。旧结果按原始证据复核，不覆盖。
+
+### Stage 5 导入对照
+默认 RAS_IMPORT_POSE=refit。设为 stage5 时仅用于 custom final_scene_stage5.glb，保持 GLB 各实例初始中心，碰撞体构建与物理求解仍执行。需配套服务器 simulation_generation/ras_layout.py，核对 placement.json 的 import_pose 和 initial_center。不同策略使用独立输出，禁止复用旧仿真。查看 checks.settling_motion_scene_units，末秒 drift 不能代表全过程。100 出现大位移，因此 stage5 仅用于诊断。

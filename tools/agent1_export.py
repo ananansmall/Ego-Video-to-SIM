@@ -88,6 +88,19 @@ def record_checks(output):
     doc["checks"]["source_calibration_missing"] = missing_camera if review else None
     folder = Path(sim["output_dir"]) if sim.get("output_dir") else (
         Path(review_path).parent if review_path else None)
+    doc["checks"]["import_pose"] = sim.get("import_pose", "unrecorded")
+    # End-of-run drift alone misses objects ejected before the last second.
+    if folder and all((folder / n).is_file() and (folder / n).stat().st_size
+                      for n in ("placement.json", "check.json")):
+        placed = json.loads((folder / "placement.json").read_text())
+        settled = json.loads((folder / "check.json").read_text()).get("objects", {})
+        motion = {}
+        for name, item in placed.items():
+            start, end = item.get("initial_center"), settled.get(name, {}).get("pos")
+            if start and end and len(start) == len(end) == 3:
+                delta = [b - a for a, b in zip(start, end)]
+                motion[name] = {"delta_xyz": delta, "distance": sum(x*x for x in delta)**0.5}
+        doc["checks"]["settling_motion_scene_units"] = motion
     missing = []
     for name in ("check.json", "review.json", "source_views.json", "source_camera_replay.mp4"):
         item = folder / name if folder else None
