@@ -85,11 +85,22 @@ def record_checks(output):
     issues = review.get("issues") or {}
     doc["checks"]["issues"] = issues
     missing_camera = review.get("source_views") == "missing_source_calibration"
-    doc["checks"]["source_calibration_missing"] = missing_camera
+    doc["checks"]["source_calibration_missing"] = missing_camera if review else None
+    folder = Path(sim["output_dir"]) if sim.get("output_dir") else (
+        Path(review_path).parent if review_path else None)
+    missing = []
+    for name in ("check.json", "review.json", "source_views.json", "source_camera_replay.mp4"):
+        item = folder / name if folder else None
+        if not item or not item.is_file() or not item.stat().st_size:
+            missing.append(name)
+    if not review and "review.json" not in missing:
+        missing.append("review.json")
+    doc["checks"]["missing_evidence"] = missing
+    doc["checks"]["simulation_exit_code"] = sim.get("exit_code")
     failed = checks["native_check_passed"] is False or (
         checks["source_view_check_passed"] is False and
         (not missing_camera or bool(set(issues) - {"source_camera"})))
-    doc["acceptance"] = ("failed" if failed else "incomplete" if missing_camera else
+    doc["acceptance"] = ("failed" if failed else "incomplete" if missing_camera or missing or sim.get("exit_code") != 0 else
                          "review_required" if all(v is True for v in checks.values())
                          and sim.get("status") == "rendered" else "incomplete")
     if report.is_file():
