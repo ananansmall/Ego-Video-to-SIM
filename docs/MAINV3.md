@@ -108,7 +108,7 @@ python mainv3.py --input_video "$SOURCE_VIDEO" --output_path "$CASE_RUN" \
 | 模块 | 怎么用 | 可以验收什么 |
 |---|---|---|
 | 1 语义 | run_stage1 按视频抽帧识别类别，默认把支撑判断推迟至 Stage 5。用 --max_frames_stage1 控制帧数 | 文件名常与画面不符。确认目标、同类数量、支撑体。手保留为遮挡信息。类别命中不等于实例召回 |
-| 2 重建 | run_stage2 配合 --vggt_model vggt_omega，检查 point_cloud.ply、相机和分割。可加 --stage2_geocalib_crosscheck | 平面法向需定号。桌面可参考方向，地板高度需另验。GeoCalib 只做独立对照，失败不覆盖主变换。深度分位数与 SAM 分割概率分开记录 |
+| 2 重建 | run_stage2 配合 --vggt_model vggt_omega，检查 point_cloud.ply、相机和分割。标准 Agent 1 输出默认复核，普通跑次可加 --stage2_geocalib_crosscheck | 平面法向需定号。桌面可参考方向，地板高度需另验。GeoCalib 只做独立对照，失败不覆盖主变换。深度分位数与 SAM 分割概率分开记录 |
 | 3 建模 | run_stage3 生成资产，留存当前入口的 final_scene_basic.glb（旧批次可见 final_scene_stage3.glb）、实例变换、首帧掩膜和源帧映射 | 建模可用清晰帧，动态物体放回首次可判定位置。比较原机位投影、点云距离、尺度与颜色。避免把手持帧当起点 |
 | 4 旧优化 | 两个 Stage 4 开关仅为兼容保留 | 当前禁用，不能列为已运行 |
 | 5 关系 | 默认 --stage5_method mobrt，查一次完整判断及按需补帧记录、relations_scene_graph.json 和 final_scene_stage5.glb | A03 布局与后续 SAPIEN 单独验收。旧 RAS 对照显式指定 scene_graph 或 per_object |
@@ -189,3 +189,6 @@ bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_pa
 
 ### Stage 5 导入对照
 默认 RAS_IMPORT_POSE=refit。设为 stage5 时仅用于 custom final_scene_stage5.glb，保持 GLB 各实例初始中心，碰撞体构建与物理求解仍执行。需配套服务器 simulation_generation/ras_layout.py，核对 placement.json 的 import_pose 和 initial_center。不同策略使用独立输出，禁止复用旧仿真。查看 checks.settling_motion_scene_units，末秒 drift 不能代表全过程。100 出现大位移，因此 stage5 仅用于诊断。
+
+### 003 复核与默认配置
+标准 RUN/ras 输出自动启用 GeoCalib 对照。先看 coordinate_alignment.json 的 alignment_stage 和 method_detail，再读 independent_geocalib_crosscheck 的 independent、direction_difference_deg、geocalib_failure_reason。若主对齐已经用 GeoCalib，复用同一次估计不能计为第二次独立验证。当前 Stage2 优先 RAS 平面拟合，Stage5 使用 MobRT A03，物理回放仍须 --enable_mobrt。不要把 A03 success 写成物理通过。view/scenes.html 仅展示 RAS 路线，Astra 独立结果在仿真agent目录。

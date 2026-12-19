@@ -2952,6 +2952,8 @@ if __name__ == "__main__":
     if args.input_video and args.output_path and os.path.basename(os.path.abspath(args.output_path)) == "ras":
         args.export_agent1 = True
     if args.export_agent1:
+        # Independent diagnostic only. Never replace the selected world frame.
+        args.stage2_geocalib_crosscheck = True
         if args.enable_stage4:
             parser.error("Agent 1 requires Stage 5 as the final scene; disable Stage 4")
         if not (args.input_video and os.path.isfile(args.input_video) and args.output_path
