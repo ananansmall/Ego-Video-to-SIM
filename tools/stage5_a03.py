@@ -10,6 +10,11 @@ import tempfile
 import numpy as np
 
 
+def _floor_only(mapping):
+    """Return whether every reported support is the floor."""
+    return bool(mapping) and all(parent == "floor" for parent in mapping.values())
+
+
 def request_support(work, names, masks, colors):
     from PIL import Image
     from tools.infer_relations_scene_graph import create_labeled_frame_image
@@ -46,6 +51,9 @@ def request_support(work, names, masks, colors):
         prompt = ("Return only a JSON object. For each requested ID, identify its direct "
                   "physical support at first visible placement, before manipulation. "
                   "Use only an allowed instance ID, floor or unknown. No self edges. "
+                  "Floor means the actual room floor. A table, countertop or other raised "
+                  "surface is never the floor. If its supporting instance is absent from "
+                  "the allowed IDs, use unknown. Check visible object-on-object contacts. "
                   "Worn objects, hand-held objects without surface contact, or insufficient "
                   "evidence: unknown. Allowed instances: " + json.dumps(sorted(names))
                   + ". Return exactly these keys: " + json.dumps(sorted(targets)))
@@ -104,18 +112,30 @@ def request_support(work, names, masks, colors):
     mapping = dict.fromkeys(names, "unknown")
     mapping.update(ask("support", names, frames))
     bad = issues(mapping)
+    floor_only_before = _floor_only(mapping)
+    if floor_only_before:
+        bad.update(mapping)
+    review_requested = False
     if bad:
         extra, unseen = select(bad, 2)
         if extra:
+            review_requested = True
             mapping.update(ask("review", bad - unseen, extra))
     unresolved = issues(mapping)
+    floor_only_after = _floor_only(mapping)
     (work / "support_check.json").write_text(json.dumps({
         "flagged": sorted(bad), "unresolved": sorted(unresolved),
+        "floor_only_initial": floor_only_before,
+        "additional_review_requested": review_requested,
+        "floor_only_final": floor_only_after,
         "horizontal_tolerance_m": 0.01}, indent=2))
     for uid in unresolved:
         mapping[uid] = "unknown"
     path = work / "support_map.json"
     path.write_text(json.dumps(mapping, indent=2, sort_keys=True))
+    if floor_only_after:
+        raise ValueError("All supports reported as floor; no object support edges. "
+                         "Check the observed support surfaces and available instance IDs.")
     return path
 
 

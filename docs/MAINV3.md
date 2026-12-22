@@ -192,3 +192,9 @@ bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_pa
 
 ### 003 复核与默认配置
 标准 RUN/ras 输出自动启用 GeoCalib 对照。先看 coordinate_alignment.json 的 alignment_stage 和 method_detail，再读 independent_geocalib_crosscheck 的 independent、direction_difference_deg、geocalib_failure_reason。若主对齐已经用 GeoCalib，复用同一次估计不能计为第二次独立验证。当前 Stage2 优先 RAS 平面拟合，Stage5 使用 MobRT A03，物理回放仍须 --enable_mobrt。不要把 A03 success 写成物理通过。view/scenes.html 仅展示 RAS 路线，Astra 独立结果在仿真agent目录。
+
+## 12-22 运行与复核补充
+
+- 测试仿真agent 的 tools/run_ras.sh 默认使用服务器共享 Hugging Face 缓存并离线加载。可显式设置 HF_HUB_CACHE 和 HF_HUB_OFFLINE。模型缺失时核对缓存及实际加载日志。旧 _pre_dedup_masks.pkl 没有完整置信度及去重结果，不能当 Stage 3 输入。
+- tools/stage5_a03.py 把房间地板与桌面分开，缺少支撑实例时允许 unknown。全 floor 时优先使用尚未询问的补充帧复核一次。仍无物体支撑边时检查 support_check.json 与 support_map.json。A03 不支持全地面图，不能仅据此断言识别失败。
+- view/viewer_pages.py 在第四项优先展示同源 mesh，原相机回放由 media_sources.source_camera 指向本次物理目录中的 source_camera_replay.mp4。分别核对同一 run 的 render_case.json、review.json 与 check.json。源视角自动通过不等于人工确认几何质量。
