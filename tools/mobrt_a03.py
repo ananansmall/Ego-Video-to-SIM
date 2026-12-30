@@ -114,30 +114,59 @@ def retry_layer(layout,children,fixed,sdfs,edges,relative,initial,anchors,origin
   sd=sdfs[p].signed_distance((pts-fixed[p].pose.position) @ mat_pose(fixed[p].pose)[:3,:3])
   return np.array([np.mean(sd<-.005),max(0.,-float(np.min(sd)))])
  old={u:penetration(u) for u in edges}
- accept=False
+ # A rejected sibling must not discard an independent, safe improvement.
+ # Evaluate the entire trial before mixing any poses. Never mix poses whose
+ # bounds overlap after rollback; retain joint solutions when all checks pass.
+ old_bounds={u:np.asarray(world_mesh(children[u]).bounds).copy() for u in edges}
+ keep=set()
  try:
   trial=dict(children)
   layout._settle_manipulands(trial,fixed,dict(sdfs),dict(edges),retry,
       optimize_steps=300,anchor_weight=0.2,penetration_weight=100.0)
-  ok=set(trial)==set(edges)
+  if set(trial)!=set(edges):
+   raise RuntimeError("retry changed support membership")
+  failed=set()
   for u in edges:
-   if not ok:break
-   if np.any(penetration(u)>old[u]+1e-6):ok=False
+   reasons=[]
+   new_pen=penetration(u)
+   if not np.isfinite(new_pen).all() or np.any(new_pen>old[u]+1e-6):
+    reasons.append("parent_penetration")
    if u not in audit:
-    if not np.allclose(mat_pose(children[u].pose),mat_pose(baseline[u]),atol=1e-5,rtol=0):ok=False
-    continue
-   dist=anchor_error(world_mesh(children[u]),anchors[u])/np.linalg.norm(initial[u].extents)
-   audit[u]["candidate"]=dist.tolist()
-   prev=np.asarray(audit[u]["native"])
-   if not np.isfinite(dist).all() or np.any(dist>prev+1e-6):ok=False
-   if u in targets and dist[0]>=.95*prev[0]:ok=False
-  accept=ok
+    if not np.allclose(mat_pose(children[u].pose),mat_pose(baseline[u]),atol=1e-5,rtol=0):
+     reasons.append("unanchored_motion")
+   else:
+    dist=anchor_error(world_mesh(children[u]),anchors[u])/np.linalg.norm(initial[u].extents)
+    prev=np.asarray(audit[u]["native"])
+    if not np.isfinite(dist).all() or np.any(dist>prev+1e-6):
+     reasons.append("anchor_regression")
+    if u in targets and dist[0]>=.95*prev[0]:
+     reasons.append("insufficient_improvement")
+    audit[u].update(candidate=dist.tolist(),retry_reasons=reasons,
+                    parent_penetration_before=old[u].tolist(),parent_penetration_trial=new_pen.tolist())
+   if reasons:failed.add(u)
+  candidates=set(edges)
+  if failed:
+   candidates=set(targets)-failed
+   # Iteratively check against every restored sibling, including new rollbacks.
+   while candidates:
+    rejected=set()
+    for u in sorted(candidates):
+     lo,hi=world_mesh(children[u]).bounds
+     for v in sorted(set(edges)-candidates):
+      vlo,vhi=old_bounds[v]
+      if not (np.any(hi<vlo-1e-6) or np.any(vhi<lo-1e-6)):
+       audit[u]["retry_reasons"].append("rollback_bounds_overlap:"+v)
+       rejected.add(u)
+       break
+    if not rejected:break
+    candidates-=rejected
+  keep=candidates
  except RuntimeError as exc:
   for u in targets:audit[u]["retry_error"]=str(exc)
  finally:
-  if not accept:
-   for u,pose in baseline.items():children[u].pose=pose
- for u in targets:audit[u]["status"]="accepted" if accept else "reverted"
+  for u,pose in baseline.items():
+   if u not in keep:children[u].pose=pose
+ for u in targets:audit[u]["status"]="accepted" if u in keep else "reverted"
  return audit
 
 def main():

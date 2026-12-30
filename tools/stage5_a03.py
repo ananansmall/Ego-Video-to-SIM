@@ -485,6 +485,17 @@ def run(output, instances, masks, colors, relation_map=None, stage1_json=None, *
     work = Path(tempfile.mkdtemp(prefix="a03-", dir=root))
     nodes = {f"{cat}_{i}": item for cat, group in instances.items()
              for i, item in enumerate(group)}
+    if relation_map is not None and os.getenv("RAS_SUPPORT_RECHECK") != "1":
+        prior = json.loads(Path(relation_map).read_text())
+        if not isinstance(prior, dict) or set(prior) != set(nodes) or not all(
+                isinstance(parent, str) for parent in prior.values()):
+            raise ValueError("Expected one direct parent string per Stage 3 instance")
+        if os.getenv("RAS_SUPPORT_REVIEW_IDS", "").strip():
+            raise ValueError("Review IDs would be ignored: set RAS_SUPPORT_RECHECK=1 for multi-view review")
+        pending = sorted(k for k, p in prior.items() if p not in nodes and p != "floor")
+        if pending:
+            print(f"Partial support map: {pending}. No VLM review requested. "
+                  "Correct parents or use RAS_SUPPORT_RECHECK=1 before physical acceptance.", flush=True)
     if relation_map is None or os.getenv("RAS_SUPPORT_RECHECK") == "1":
         prior = None if relation_map is None else json.loads(Path(relation_map).read_text())
         relation_map = request_support(work, nodes, masks, colors, source_frames=source_frames,
