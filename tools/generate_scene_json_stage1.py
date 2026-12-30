@@ -190,6 +190,12 @@ Rules:
   light switches. Include any recognizable object held or partly occluded by a hand.
 - Table / desk / counter surfaces ARE objects — report them as "table",
   "desk" or "counter".
+- List each type of independently movable object or whole furniture once.
+  Always include visible support furniture as a whole even when partly occluded
+  (e.g. "bed", "nightstand", "table", "counter", "shelf", "wardrobe").
+  If only an unidentified support surface is visible, list the surface.
+  Do not list attached parts, decorations, openings, or pieces of a larger object
+  separately (e.g. report "nightstand", not "drawer" + "handle").
 
 Output JSON:"""
 
@@ -1154,9 +1160,8 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
         _texts = None
         try:
             if USE_API_VLM and len(_batch) > 1:
-                _paths = "\n".join(p for _, p in _batch)
-                _bp = (f"Read these {len(_batch)} image files (one per line):\n"
-                       f"{_paths}\n\nFor EACH image, list the visible objects.\n"
+                # The API receives image bytes separately. Keep host paths out of the prompt.
+                _bp = (f"Images in chronological order. For EACH image, list the visible objects.\n"
                        f"Output ONE JSON object keyed by image order "
                        f"(0-based), no markdown fence:\n"
                        f'{{"0": {{"objects": [{{"name": "..."}}]}}, '
@@ -1164,7 +1169,11 @@ def detect_objects_in_frames(frame_paths_with_indices, model, processor, aux_mod
                        f"Rules per image:\n"
                        f"- Simple singular English nouns, lowercase\n"
                        f"- Ignore: hands, body parts, walls, floors, ceilings\n"
-                       f"- List each object type once\n")
+                       f"- List each type of independently movable object or whole furniture once. "
+                       f"Always include visible support furniture as a whole even when partly "
+                       f"occluded. If only an unidentified support surface is visible, list the "
+                       f"surface. Do not list attached parts, decorations, openings, or pieces of "
+                       f"a larger object separately. Use a specific short noun for each object.\n")
                 _raw = vlm_inference_api([p for _, p in _batch], _bp)
                 _texts = _parse_batch_detect(_raw, len(_batch))
                 if _raw and _texts is None:

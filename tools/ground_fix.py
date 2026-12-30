@@ -737,3 +737,274 @@ def verify_scene_ground(all_instances, refined_relations, output_path):
         with open(os.path.join(output_path, "ground_report.json"), "w") as f:
             json.dump(report, f, indent=1)
     return report
+
+def _horizontal_furniture_top(xyz, faces):
+    """Area-weighted upper planar patch in Z-up space, independent of category labels."""
+    tri = xyz[faces]
+    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = .5 * np.linalg.norm(cross, axis=1)
+    centers = tri.mean(axis=1)
+    height = np.ptp(xyz[:, 2])
+    keep = ((centers[:, 2] > xyz[:, 2].max() - .28 * height)
+            & (np.abs(cross[:, 2]) > 1.6 * area) & (area > 0))
+    f, weights = centers[keep], area[keep]
+    for _ in range(4):
+        if len(f) < 3 or weights.sum() <= 0:
+            return None
+        mid = np.average(f, axis=0, weights=weights)
+        d = f - mid
+        vals, axes = np.linalg.eigh((d * weights[:, None]).T @ d)
+        normal = axes[:, 0]
+        if normal[2] < 0:
+            normal = -normal
+        dist = np.abs(d @ normal)
+        mask = dist <= max(.005 * height, np.percentile(dist, 78))
+        f, weights = f[mask], weights[mask]
+    if (normal[2] < .8 or len(f) < 3 or vals[1] <= 0 or vals[0] > .012 * vals[1]
+            or weights.sum() < .12 * np.prod(np.ptp(xyz[:, :2], axis=0))):
+        return None
+    return normal
+
+
+def expects_flat_top(uid):
+    return uid.rsplit("_", 1)[0].lower() in {
+        "table", "cabinet", "desk", "nightstand", "dresser", "sideboard"}
+
+
+def floor_fit_candidates(glb, mapping, masks, points, confidence):
+    """Check floor contact polygons against same-instance Z-up observations."""
+    from scipy.spatial import ConvexHull, QhullError, cKDTree
+    from scipy.spatial.transform import Rotation
+    import trimesh
+    scene = trimesh.load(glb, force="scene", process=False)
+    result = {}
+    for uid, parent in mapping.items():
+        if parent != "floor":
+            continue
+        cat, idx = uid.rsplit("_", 1)
+        flat_top = expects_flat_top(uid)
+        if not flat_top and uid not in mapping.values():
+            continue
+        row = result[uid] = {"status": "insufficient_evidence", "flat_top_expected": flat_top}
+        if uid not in scene.graph.nodes_geometry:
+            row["reason"] = "missing_glb_node"
+            continue
+        matrix, geom = scene.graph.get(uid)
+        xyz = trimesh.transform_points(scene.geometry[geom].vertices, matrix)[:, [0, 2, 1]]
+        xyz[:, 1] *= -1
+        if len(xyz) < 4 or not np.isfinite(xyz).all():
+            continue
+        center = (xyz.min(0) + xyz.max(0)) / 2
+        span = np.ptp(xyz, axis=0)
+        unit = min(span[:2])
+        if unit < 1e-6:
+            continue
+        # A geometric stability screen, not a mass/inertia estimate.
+        def margin(vertices, band=.003):
+            low = vertices[vertices[:, 2] <= vertices[:, 2].min() + band * unit, :2]
+            if len(low) < 3:
+                return -1.
+            try:
+                eq = ConvexHull(low).equations
+            except QhullError:
+                return -1.
+            return float(-np.max(eq[:, :2] @ center[:2] + eq[:, 2]) / unit)
+        before = margin(xyz)
+        row.update(base_margin=before, minimum_z=float(xyz[:, 2].min()))
+        if points is None or confidence is None:
+            continue
+        samples = {}
+        groups = (masks or {}).get(cat, [])
+        if not idx.isdigit() or int(idx) >= len(groups):
+            row["reason"] = "missing_instance_mask"
+            continue
+        for entry in groups[int(idx)]:
+            i = int(entry["frame_id"])
+            mask = np.asarray(entry.get("mask")).squeeze()
+            if not 0 <= i < len(points) or mask.shape != points[i].shape[:2]:
+                continue
+            conf = np.asarray(confidence[i]).squeeze()
+            if conf.shape != mask.shape:
+                continue
+            valid = (mask > 0) & np.isfinite(conf) & np.isfinite(points[i]).all(-1)
+            if valid.sum() < 80:
+                continue
+            sample = np.asarray(points[i])[valid & (conf >= np.median(conf[valid]))]
+            samples[i] = sample[::max(1, len(sample)//800)]
+        if len(samples) < 2:
+            continue
+        try:
+            hull = ConvexHull(xyz)
+        except QhullError:
+            continue
+        tree = cKDTree(xyz)
+        # Score the pose MobRT will actually use, including the final Z snap.
+        # Use alternating views for XY fitting and acceptance respectively.
+        ordered = sorted(samples)
+        train = [samples[i] for i in ordered[::2]]
+        held = [samples[i] for i in ordered[1::2]]
+        def errors(rotation, shift, views):
+            return np.asarray([np.median(tree.query(
+                (obs - center - shift) @ rotation + center)[0]) / unit for obs in views])
+        identity = np.eye(3)
+        zero = np.zeros(3)
+        snap = np.array([0., 0., -xyz[:, 2].min()])
+        before_errors = errors(identity, zero, held)
+        baseline = errors(identity, snap, held)
+        row.update(views=len(samples), fit_frames=ordered[::2], validation_frames=ordered[1::2],
+                   residual_before=float(np.median(before_errors)),
+                   residual_native_snap=float(np.median(baseline)),
+                   native_snap_z=float(snap[2]), status="needs_geometry_review")
+        # Native floor seating can remove a vertical offset without deforming the mesh.
+        # Screen both poses before rejecting the support; the final error bound remains.
+        if min(row["residual_before"], row["residual_native_snap"]) > .10:
+            row.update(reason="point_mesh_residual_before_rotation", candidates_checked=0)
+            continue
+        down = np.array([0., 0., -1.])
+        normals = hull.equations[:, :3]
+        normals = normals[normals[:, 2] <= -np.cos(np.deg2rad(12))]
+        normals = normals[np.argsort(normals[:, 2], kind="stable")]
+        row.update(reason="no_near_vertical_bottom_normal", candidates_checked=0,
+                   stable_candidates=0, accepted_candidates=0)
+        _, indices = np.unique(np.round(normals, 3), axis=0, return_index=True)
+        indices = np.sort(indices)
+        if len(indices) > 64:
+            indices = indices[np.linspace(0, len(indices)-1, 64, dtype=int)]
+        best = None
+        top = None
+        if flat_top:
+            top = _horizontal_furniture_top(xyz, scene.geometry[geom].faces)
+            if top is None:
+                row.update(reason="no_reliable_top_plane")
+                continue
+            row["initial_top_deg"] = float(np.degrees(np.arccos(np.clip(top[2], -1., 1.))))
+        direct = top is not None and top[2] < np.cos(np.deg2rad(1.))
+        for normal in ([-top] if direct else [down] if flat_top else np.vstack((down, normals[indices]))):
+            row["candidates_checked"] += 1
+            rotation = Rotation.align_vectors([down], [normal])[0].as_matrix()
+            rotated = (xyz - center) @ rotation.T + center
+            after = margin(rotated)
+            if direct:
+                # Near-base coverage only screens the orientation. Exact contact
+                # still requires SAPIEN, even with a broad near-base footprint.
+                broad = margin(rotated, .035)
+                row.update(method="level_top", top_normal=top.tolist(), near_base_margin=broad,
+                           top_error_deg=float(np.degrees(np.arccos(np.clip((rotation @ top)[2], -1, 1)))))
+                if broad < .025:
+                    continue
+            elif after < .025:
+                continue
+            row["stable_candidates"] += 1
+            shift = np.array([0., 0., -rotated[:, 2].min()])
+            # Robust point-to-mesh-vertex correspondence. Equal weight per view;
+            # Z is already constrained, so do not let ICP lift the support.
+            proposals = [shift.copy()]
+            for _ in range(6):
+                updates = []
+                for obs in train:
+                    local = (obs - center - shift) @ rotation + center
+                    dist, match = tree.query(local)
+                    good = dist <= min(.12 * unit, np.quantile(dist, .75))
+                    if good.sum() >= 32:
+                        delta = (local[good] - xyz[match[good]]) @ rotation.T
+                        updates.append(np.median(delta[:, :2], axis=0))
+                if not updates:
+                    break
+                step = np.median(updates, axis=0)
+                if np.linalg.norm(step) < .0005 * unit:
+                    break
+                shift[:2] += step
+                if np.linalg.norm(shift[:2]) > .05 * unit:
+                    break
+                proposals.append(shift.copy())
+            move = min(proposals, key=lambda v: np.median(errors(rotation, v, train)))
+            error = errors(rotation, move, held)
+            score = float(np.median(error))
+            if not np.isfinite(error).all():
+                continue
+            mismatch = (score > .10
+                    or score > row["residual_before"] + .005
+                    or np.any(error > baseline + .005))
+            if mismatch:
+                continue
+            if not direct and before >= .025 and score >= row["residual_native_snap"] - .001:
+                continue
+            row["accepted_candidates"] += 1
+            degrees = float(np.degrees(np.arccos(np.clip(-normal[2], -1., 1.))))
+            rank = (score, -after, degrees)
+            if best is None or rank < best:
+                best = rank
+                row.update(status="candidate", reason="stable_and_consistent",
+                           rotation=rotation.tolist(), base_margin_after=after,
+                           offset_xy=move[:2].tolist(), predicted_snap_z=float(move[2]),
+                           degrees=degrees, residual_after=score)
+                if direct and after < .025:
+                    row.update(status="level_review", reason="verify_bottom_contact")
+        if best is None:
+            if (before >= .025 and row["residual_native_snap"] <= .10
+                    and row["residual_native_snap"] <= row["residual_before"] + .005):
+                row.update(status="keep_supported", reason="native_pose_preferred")
+            else:
+                row["reason"] = ("point_mesh_residual_after_snap" if row["stable_candidates"]
+                                 else "insufficient_bottom_contact_polygon")
+    return result
+
+def seat_floor_leaves(meshes, mapping, max_angle=32.):
+    """Rigidly seat unladen floor objects on a nearby stable convex-hull facet."""
+    from scipy.spatial.transform import Rotation
+    from scipy.spatial import ConvexHull, QhullError
+    updates, audit = {}, {}
+    for name, mesh in meshes.items():
+        if mapping.get(name) != "floor" or name in mapping.values():
+            continue
+        row = audit[name] = {"status": "review"}
+        try:
+            hull = mesh.convex_hull
+        except (ValueError, QhullError):
+            continue
+        xyz = np.asarray(hull.vertices)
+        center = hull.center_mass
+        if not np.isfinite(center).all() or hull.volume <= 0:
+            continue
+        down = np.array([0., 0., -1.])
+        normals = hull.face_normals
+        ids = np.flatnonzero(normals @ down >= np.cos(np.deg2rad(max_angle)))
+        candidates = []
+        # A stable face contains the projection of the convex body's centroid.
+        for i in ids:
+            normal = normals[i]
+            tri = hull.triangles[i]
+            edges = np.roll(tri, -1, axis=0) - tri
+            if np.min(np.cross(edges, center - tri) @ normal) < -1e-10:
+                continue
+            rot = Rotation.align_vectors([down], [normal])[0].as_matrix()
+            pts = (xyz - center) @ rot.T
+            low = pts[:, 2].min()
+            band = min(np.ptp(pts[:, :2], axis=0))
+            if band <= 1e-6:
+                continue
+            try:
+                face = ConvexHull(pts[pts[:, 2] <= low + .005 * band, :2])
+            except QhullError:
+                continue
+            margin = -face.equations[:, 2].max() / band
+            if margin < .025:
+                continue
+            angle = float(np.degrees(np.arccos(np.clip(-normal[2], -1, 1))))
+            candidates.append((angle, float(margin), rot, low))
+        if not candidates:
+            row["reason"] = "no_nearby_stable_face"
+            continue
+        angle, margin, rot, low = min(candidates, key=lambda x: x[0])
+        T = np.eye(4)
+        T[:3, :3] = rot
+        T[:3, 3] = center - rot @ center
+        T[2, 3] -= center[2] + low
+        row.update(rotation_deg=angle, margin=margin, transform=T.tolist())
+        if angle < .25:
+            row.update(status="already_seated")
+            continue
+        meshes[name] = mesh.copy().apply_transform(T)
+        updates[name] = T
+        row.update(status="candidate")
+    return updates, audit

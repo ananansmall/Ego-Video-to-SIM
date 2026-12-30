@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "purpose": "Stable post-stage viewer entry; same-source media is reused only when input hashes and renderer parameters match.",
+  "cli": "python view/render_case.py --case-id ID --run-dir RUN --source-video VIDEO [--pointcloud PLY] [--glb GLB] [--simulation-dir DIR] [--mode all|cloud|mesh|simulation] [--reuse-existing]",
+  "paths_relative_to_src": true,
+  "canonical_view": "ReplicateAnyScene/view/index.html",
+  "canonical_cases": "ReplicateAnyScene/view/cases.json",
+  "refresh_entry": "ReplicateAnyScene/view/refresh_view.py",
+  "provenance": {
+    "source_video_sha256_against_acceptance": "hard stop on mismatch",
+    "source_video_frame_count": "ffprobe count; compared with acceptance when present",
+    "glb_sha256_against_acceptance": "hard stop on mismatch",
+    "source_point_cloud": "must not have a conflicting source-video SHA"
+  },
+  "output": {
+    "sidecar": "RUN/view/render_case.json",
+    "missing_items": "explicit per-mode placeholder in sidecar; selected view source is cleared so the canonical page displays its existing placeholder",
+    "historical_files": "never delete or overwrite",
+    "weights_and_meshes": "not copied"
+  },
+  "renderers": {
+    "cloud": {
+      "implementation": "agent合集/测试仿真agent/test/output/2026-12-11/eight-render-01/cloud/artifacts/render_eight_orbits.py",
+      "reuse_sidecar": "RUN/artifacts/pointcloud_render/<case>/run.json",
+      "parameters": {
+        "frame_count": 24,
+        "points_per_frame": 24000,
+        "image_size_px": [
+          640,
+          480
+        ],
+        "projection": "orthographic",
+        "orbit_axis": "world Z",
+        "gif_frame_duration_ms": 120,
+        "backend": "matplotlib mplot3d Agg",
+        "transform_applied_by_renderer": false
+      },
+      "reuse_checks": [
+        "source video SHA in same-run acceptance/provenance",
+        "input PLY SHA",
+        "frame count",
+        "size",
+        "projection",
+        "renderer backend"
+      ]
+    },
+    "mesh": {
+      "fallback_implementation": "agent合集/测试仿真agent/test/output/2026-12-11/eight-full-acceptance-01/egodex11/artifacts/render_glb_orbit.py",
+      "reuse_sidecar": "RUN/view/mesh_<case-id>.json; legacy mesh media without axis/provenance proof is not reused",
+      "parameters": {
+        "frame_count": 36,
+        "resolution_px": [
+          640,
+          480
+        ],
+        "camera_yfov_radians": 0.72,
+        "orbit_radius_multiplier": 2.8,
+        "orbit_vertical_component": 0.48,
+        "light_intensity": 4,
+        "ambient_light": [
+          0.35,
+          0.35,
+          0.35
+        ],
+        "backend": "egl",
+        "triangle_surfaces": true
+      },
+      "axis_transform": {
+        "name": "y_up_to_z_up_once",
+        "matrix": [
+          [
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            -1,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1
+          ]
+        ],
+        "scope": "view-only transformed copy after node transforms; source GLB unchanged"
+      },
+      "reuse_checks": [
+        "source video SHA",
+        "source GLB SHA",
+        "renderer SHA and camera settings",
+        "recorded axis transform"
+      ]
+    },
+    "simulation": {
+      "implementation": "simulation_generation/run_mobrt_scene.sh",
+      "pipeline": [
+        "scene_input.py explicit --video/--ras-dir/--mesh",
+        "scene_check.py prepare",
+        "MobRT A04/SAPIEN export",
+        "scene_check.py verify",
+        "native support and source-view review"
+      ],
+      "python": "/mnt/data_8THDD/lza/workspace/robot_world_ws/src/simulation_generation/MobRT/.scratch/ras-stage5-L3leC3/env/bin/python",
+      "isolated_root_relative": "RUN/cache/sandbox/simulation_generation/MobRT",
+      "cache_roots_relative": [
+        "RUN/tmp",
+        "RUN/cache/xdg",
+        "RUN/cache/hf",
+        "RUN/cache/torch"
+      ],
+      "reuse_checks": [
+        "source video SHA",
+        "ffprobe/acceptance frame count",
+        "Stage5 GLB SHA",
+        "relationship graph nodes match GLB",
+        "MobRT check/review and media hashes"
+      ],
+      "model_loading": "none; never calls mainv3 or a local VLM"
+    }
+  }
+}

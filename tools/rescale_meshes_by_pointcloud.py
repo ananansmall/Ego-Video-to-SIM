@@ -115,8 +115,234 @@ def estimate_extent(world_points, entries):
     return ext, False, len(stats), n_total, z_max
 
 
+
+def _relative_scale_candidate(entries, frame, points, confidence, verts, tree, shift, hold, row):
+    """Fit one similarity factor about the translated base, never independent XYZ scales."""
+    extent = np.ptp(verts, axis=0)
+    span = np.linalg.norm(extent)
+    pivot = (verts.max(0) + verts.min(0)) / 2
+    pivot[2] = verts[:, 2].min()
+    row.update(scale_status="insufficient_views", scale_applied=1.0,
+               mesh_extent_before=extent.tolist(), scale_frames=[])
+    views = []
+    for e in sorted(entries, key=lambda x: int(x["frame_id"])):
+        fid = int(e["frame_id"])
+        if fid < frame or fid >= len(points) or fid in row["scale_frames"]:
+            continue
+        xyz = np.asarray(points[fid])
+        mask = np.asarray(e["mask"]).squeeze() > .5
+        if mask.shape != xyz.shape[:2]:
+            continue
+        valid = mask & np.isfinite(xyz).all(-1)
+        if confidence is not None:
+            q = np.asarray(confidence[fid]).squeeze()
+            if q.shape != mask.shape:
+                continue
+            valid &= np.isfinite(q)
+            if valid.any():
+                valid &= q >= np.median(q[valid])
+        if fid == frame:
+            # Keep the original frame's checkerboard validation points out of fitting.
+            y, x = np.nonzero(valid)
+            valid[y, x] = ((x//8 + y//8) % 2).astype(bool)
+        obs = xyz[valid]
+        if len(obs) < 64:
+            if fid == frame:
+                return
+            continue
+        obs = obs[::max(1, len(obs)//1800)]
+        if views and np.linalg.norm(np.median(obs,0)-np.median(views[0],0)) > .15*span:
+            break  # stop at first displacement, never fit to the later placement
+        if not views and fid != frame:
+            return
+        views.append(obs)
+        row["scale_frames"].append(fid)
+        if len(views) == 6:
+            break
+    if len(views) < 3:
+        return
+    # Last view is reserved for validation. A single narrow visible face is insufficient.
+    ratios = np.array([np.diff(np.percentile(o,[2,98],axis=0),axis=0)[0]
+                       for o in views[:-1]]) / np.maximum(extent, 1e-12)
+    med = np.median(ratios,axis=0)
+    reliable = ((extent > .08*span) & (med >= .75) & (med <= 1.3) &
+                (np.max(abs(ratios-med),axis=0) <= .10*med))
+    row.update(scale_axis_ratios=med.tolist(), scale_axes=np.flatnonzero(reliable).tolist(),
+               scale_status="ambiguous_extent")
+    if reliable.sum() < 2 or np.ptp(med[reliable]) > .10:
+        return
+    target = float(np.median(med[reliable]))
+    if abs(target-1) < .025:
+        row["scale_status"] = "within_tolerance"
+        return
+    # Compare to translation alone, with identical held-out samples and scene units.
+    def score(obs, k):
+        query = (obs-shift-pivot)/k + pivot
+        return np.quantile(tree.query(query)[0]*k,[.5,.9])
+    def fit_loss(k):
+        return np.mean([score(o,k).sum() for o in views[:-1]])
+    limit = float(np.clip(target,.85,1.15))
+    k = float(min(np.linspace(1.,limit,7), key=fit_loss))
+    row.update(scale_candidate=k, scale_status="no_gain")
+    if abs(k-1) < .01:
+        return
+    scores = []
+    for o in (hold,views[-1]):
+        before, after = score(o,1.), score(o,k)
+        scores.append(dict(before=before.tolist(), after=after.tolist()))
+    row.update(scale_validation=scores, scale_status="validation_failed")
+    if not all(r["after"][0] < .95*r["before"][0] and
+               r["after"][1] <= r["before"][1] and r["after"][0] < .06*span
+               for r in scores):
+        return
+    row.update(scale_status="applied", scale_applied=k,
+               mesh_extent_after=(extent*k).tolist(), scale_pivot=(pivot+shift).tolist())
+    return k, pivot+shift
+
+
+def refine_first_frame_registration(instances, masks, points, confidence, output_path):
+    """Anchored translation followed by independently validated relative scale."""
+    import json
+    from scipy.spatial import cKDTree
+    records = {}
+    for cat, group in instances.items():
+        for idx, item in enumerate(group):
+            row = records[f"{cat}_{idx}"] = {"status": "no_verified_anchor"}
+            anchor = item.get("first_observation_anchor")
+            if not anchor or idx >= len(masks.get(cat, [])):
+                continue
+            frame = int(anchor["frame_id"])
+            row.update(frame=frame, status="insufficient_observations")
+            matches = [e for e in masks[cat][idx] if int(e['frame_id']) == frame]
+            if len(matches) != 1 or not 0 <= frame < len(points):
+                continue
+            mask = np.asarray(matches[0]['mask']).squeeze() > 0
+            xyz = np.asarray(points[frame])
+            if mask.shape != xyz.shape[:2]:
+                continue
+            valid = mask & np.isfinite(xyz).all(-1)
+            if confidence is not None:
+                conf = np.asarray(confidence[frame]).squeeze()
+                if conf.shape != mask.shape:
+                    continue
+                valid &= np.isfinite(conf)
+                if valid.any():
+                    valid &= conf >= np.median(conf[valid])
+            obs = xyz[valid]
+            if len(obs) < 96:
+                continue
+            T = np.array(item['T'], dtype=float, copy=True)
+            verts = np.asarray(item['original_mesh'].vertices) @ T[:3,:3].T + T[:3,3]
+            if len(verts) < 100 or not np.isfinite(verts).all():
+                continue
+            span = np.linalg.norm(np.ptp(verts, axis=0))
+            if span < 1e-8:
+                continue
+            # Spatially separated checkerboard blocks guard against a single bad patch.
+            y,x = np.nonzero(valid)
+            split = ((x//8 + y//8) % 2).astype(bool)
+            train, hold = [obs[i][::max(1, int(i.sum())//1500)] for i in (split, ~split)]
+            if min(len(train),len(hold)) < 32:
+                continue
+            tree = cKDTree(verts)
+            shift = np.zeros(3)
+            for _ in range(4):
+                dist, ids = tree.query(train-shift)
+                good = dist <= min(np.quantile(dist,.7), .1*span)
+                if good.sum() < len(train)*.4:
+                    break
+                candidate = np.median(train[good] - verts[ids[good]],axis=0)
+                if np.linalg.norm(candidate) > .05*span:
+                    break
+                shift = candidate
+            before = np.quantile(tree.query(hold)[0],[.5,.9])
+            after = np.quantile(tree.query(hold-shift)[0],[.5,.9])
+            row.update(before=before.tolist(),after_candidate=after.tolist(),
+                       candidate_shift=shift.tolist(),span=float(span),status="kept")
+            if (before[0]-after[0] > max(.001*span,.05*before[0])
+                    and after[1] <= before[1] and after[0] < .06*span):
+                T[:3,3] += shift
+                item["T"] = T
+                row["status"] = "applied"
+            applied_shift = shift if row["status"] == "applied" else np.zeros(3)
+            row["translation_applied"] = row["status"] == "applied"
+            if os.getenv("RAS_RELATIVE_SCALE", "1") != "1":
+                row["scale_status"] = "disabled"
+                continue
+            scale = _relative_scale_candidate(masks[cat][idx], frame, points, confidence,
+                                              verts, tree, applied_shift, hold, row)
+            if scale is not None:
+                k, pivot = scale
+                T[:3,:3] *= k
+                T[:3,3] = pivot + k*(T[:3,3]-pivot)
+                item["T"] = T
+                row["status"] = "applied"
+    with open(os.path.join(output_path,"stage3_registration.json"),"w",encoding="utf-8") as fp:
+        json.dump(records,fp,indent=2,allow_nan=False)
+    return records
+
+
+def basic_instances(ras, saved, *, native=False):
+    import trimesh
+    scene = trimesh.load(ras/'final_scene_basic.glb', force='scene', process=False)
+    A = np.array([[1.,0,0,0],[0,0,-1.,0],[0,1.,0,0],[0,0,0,1.]])
+    groups = {}
+    for cat, items in saved['all_instances'].items():
+        groups[cat] = []
+        for i,item in enumerate(items):
+            name = f'{cat}_{i}'
+            matrix,key = scene.graph.get(name)
+            if scene.graph.transforms.parents[name] != scene.graph.base_frame:
+                raise ValueError('Nested node needs explicit conversion: '+name)
+            groups[cat].append(dict(item, original_mesh=scene.geometry[key], T=A@matrix,
+                                     first_observation_anchor=item.get('first_observation_anchor')))
+    expected = {f"{cat}_{i}" for cat, items in groups.items() for i in range(len(items))}
+    if set(scene.graph.nodes_geometry) - {"grid_z0"} != expected:
+        raise ValueError("Stage 3 GLB instance set mismatch")
+    if native and "basic_poses" in saved:
+        from tools.agent1_export import digest
+        if digest(ras/"final_scene_basic.glb") != saved["basic_sha256"]:
+            raise ValueError("Base GLB changed after checkpoint")
+        for cat, items in groups.items():
+            for i, obj in enumerate(items):
+                obj["T"] = np.array(saved["basic_poses"][f"{cat}_{i}"], copy=True)
+                obj["original_mesh"] = saved["all_instances"][cat][i]["original_mesh"]
+    return scene, groups, A
+
+
+def refine_cached_stage3(ras, out):
+    """Use actual Stage 3 geometry, never the Stage 5 matrices in the pickle."""
+    from pathlib import Path
+    import json, pickle, trimesh
+    from tools.stage5_a03 import unpack_support_masks
+    ras, out = Path(ras), Path(out)
+    align = json.loads((ras/'coordinate_alignment.json').read_text())
+    with (ras/'all_instances.pkl').open('rb') as fp:
+        saved = pickle.load(fp)
+    if not align.get("transform_fingerprint") or saved.get("stage2_transform_fingerprint") != align["transform_fingerprint"]:
+        raise ValueError("No matching Stage 2 transform")
+    masks = unpack_support_masks(saved['support_masks_v1'])
+    raw = ras.parent/'ras_map'
+    source = json.loads((raw/'source.json').read_text())
+    with np.load(raw/'ras_raw.npz') as d:
+        if list(d['source_frames']) != source['source_frames'] or list(saved['support_source_frames']) != source['source_frames']:
+            raise ValueError('Source frame mismatch')
+        world = d['points'] @ np.asarray(align['R']).T + np.asarray(align['t']).reshape(3)
+        confidence = d['confidence']
+    scene, groups, A = basic_instances(ras, saved)
+    out.mkdir(exist_ok=True,parents=True)
+    if (out/'stage3_registration.json').exists() or (out/'final_scene_basic.glb').exists():
+        raise FileExistsError('Reuse previous evidence or choose a new variable group')
+    rows=refine_first_frame_registration(groups,masks,world,confidence,out)
+    for cat,items in groups.items():
+        for i,item in enumerate(items):
+            name=f'{cat}_{i}'
+            if rows[name]['status']=='applied':
+                scene.graph.update(frame_to=name,matrix=A.T@item['T'],geometry=scene.graph.get(name)[1])
+    scene.export(str(out/'final_scene_basic.glb'))
+
 def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
-                          report_path=None, instance_masks=None):
+                          report_path=None, instance_masks=None, world_points=None):
     """对内存中的 all_instances 做点云尺寸校准 (供 mainv3 管线与独立脚本共用)。
 
     参数:
@@ -131,8 +357,11 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
     异常:
         _pre_dedup_masks.pkl 不存在等严重问题时抛出, 调用方自行兜底
     """
-    with open(os.path.join(output_path, "_pre_dedup_masks.pkl"), "rb") as f:
-        pre = pickle.load(f)
+    if instance_masks is not None and world_points is not None:
+        pre = {"world_points":world_points, "all_masks":{}}
+    else:
+        with open(os.path.join(output_path, "_pre_dedup_masks.pkl"), "rb") as f:
+            pre = pickle.load(f)
     wp = pre["world_points"]  # (N, H, W, 3)
 
     print(f"scene: {os.path.basename(output_path)}")
@@ -167,7 +396,7 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
                             best_area, best_idx = area, idx
                             best_masks = es
             if best_idx is None:
-                _rejections.append({"instance": f"{cat}_{ii}", "reason": f"缺少匹配帧 {opt_f} 的掩码"})
+                _rejections.append({"instance": f"{cat}_{ii}", "action": "unchanged", "reason": f"缺少匹配帧 {opt_f} 的掩码"})
                 print(f"[warn] {cat}_{ii}: 找不到 frame {opt_f} 的 mask, k=1 跳过")
                 rescaled[cat].append({**c, "T": T.copy()})
                 continue
@@ -177,7 +406,7 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
             if ext_pc is None:
                 max_px = max((int((e["mask"] > 0.5).sum()) for e in best_masks), default=0)
                 reason = f"无有效尺度帧，最大掩码 {max_px}px，要求至少 {MIN_MASK_PTS}px"
-                _rejections.append({"instance": f"{cat}_{ii}", "reason": reason})
+                _rejections.append({"instance": f"{cat}_{ii}", "action": "unchanged", "reason": reason})
                 print(f"[warn] {cat}_{ii}: {reason}，保留原始尺寸")
                 rescaled[cat].append({**c, "T": T.copy()})
                 continue
@@ -310,7 +539,7 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
                     guard_why = f"混合分支 k_z={k_z:.2f} 超出 [{_KZ_MIN},{_KZ_MAX}]"
             if not guard_ok:
                 print(f"{cat}_{ii:<9}[guard] 测量不可信, 保留原始尺寸: {guard_why}")
-                _rejections.append({"instance": f"{cat}_{ii}", "reason": guard_why})
+                _rejections.append({"instance": f"{cat}_{ii}", "action": "unchanged", "reason": guard_why})
                 rescaled[cat].append({**c, "T": T.copy()})
                 continue
 
@@ -338,7 +567,7 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
                     _s = "/".join(f"{x:.2f}" for x in _row)
                     print(f"    ⚠️ {_nm}: after比值 = {_s}  "
                           f"(最大偏差 {_d.max():.3f})")
-                    _rejections.append({"instance": _nm,
+                    _rejections.append({"instance": _nm, "action": "scaled_with_residual",
                                         "reason": f"各向异性残差 {_s} (最大偏差 {_d.max():.3f})"})
 
     # ── 校准报告落盘: 失败/拒绝的实例必须留痕 ──
@@ -348,7 +577,10 @@ def rescale_all_instances(output_path, all_instances, all_optimal_frame_ids,
             with open(report_path, "w", encoding="utf-8") as _f:
                 _json.dump({
                     "status": "ok" if not _rejections else "partial",
+                    # Legacy field combines skipped scales and post-scale warnings.
                     "n_rejected": len(_rejections),
+                    "n_unchanged": sum(r.get("action") != "scaled_with_residual" for r in _rejections),
+                    "n_scaled_with_residual": sum(r.get("action") == "scaled_with_residual" for r in _rejections),
                     "rejected": _rejections,
                 }, _f, ensure_ascii=False, indent=1)
             if _rejections:

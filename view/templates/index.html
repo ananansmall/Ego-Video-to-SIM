@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>案例浏览 · RAS × MobRT · 2026-12-11</title>
+<style>
+  :root{--bg:#eef2f6;--panel:#fff;--line:#dbe3ec;--txt:#16273d;--dim:#5d7186;--ok:#1a7f37;--bad:#b42318;--warn:#9a6700;--info:#0b5f9e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+  .wrap{max-width:1200px;margin:0 auto;padding:24px 20px 60px}
+  h1{font-size:22px;margin:0 0 12px}
+  .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);
+       border-radius:10px;padding:12px 14px;margin-bottom:16px;position:sticky;top:0;z-index:9}
+  select{background:#fff;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:15px;min-width:300px}
+  .hint{color:var(--dim);font-size:12px}
+  .head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 10px}
+  .head h2{margin:0;font-size:19px}
+  .badge{font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid}
+  .b-ok{color:var(--ok);border-color:#b7e0c2;background:#eaf6ee}
+  .b-bad{color:var(--bad);border-color:#f3c2bd;background:#fdecea}
+  .b-warn{color:var(--warn);border-color:#f0dca8;background:#fdf6e3}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 14px;background:var(--panel);border-radius:8px;overflow:hidden}
+  td,th{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--dim);font-weight:500;background:#e9f0f7;width:170px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media(max-width:980px){.grid{grid-template-columns:1fr 1fr}}
+  @media(max-width:640px){.grid{grid-template-columns:1fr}}
+  figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px}
+  img{width:100%;border-radius:6px;background:#fff;display:block}
+  figcaption{font-size:12px;color:var(--dim);margin-top:6px}
+  .note{background:#fff8e5;border-left:3px solid var(--warn);padding:10px 14px;border-radius:6px;font-size:13px;margin:12px 0}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#eef2f6;padding:1px 5px;border-radius:4px}
+#view{display:flex;flex-direction:column}#view>.head{order:0}#view>.grid{order:1;grid-template-columns:1fr}#view>.note{order:2}#view>table{order:3}.grid img{cursor:zoom-in}#view>video{order:3}#view>details{order:4}</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>案例浏览 · RAS × MobRT</h1>
+  <div class="bar">
+    <label for="sel" style="color:#5d7186">选择场景</label>
+    <select id="sel"></select>
+    <label for="modeSel" style="color:#5d7186">结果视图</label>
+    <select id="modeSel">
+      <option value="stage2">Stage2 方法对比</option>
+      <option value="stage5">Stage5 关系调整对比</option>
+      <option value="replay">最终场景与物理回放</option>
+    </select>
+    <span class="hint">原有图廊样式保留；新运行证据按视图切换，明确标注来源和实测状态</span>
+  </div>
+  <div id="view"></div>
+</div>
+
+<script>
+const CASES={};
+CASES.omega_weixin = {title:"\u5fae\u4fe1 \u00b7 Stage2 \u65b0\u6d4b Omega",verdict:["Stage2 \u8bc1\u636e\u5df2\u590d\u7528","ok"],metrics:[],note:"\u6307\u5411 2026-12-10 fresh Stage2 \u8bc4\u4f30\u4ea7\u7269\uff0c\u672c\u9875\u590d\u7528\u5b58\u6863\u56fe\u8868\uff0c\u672a\u91cd\u8dd1 Stage2\uff1b\u4e0d\u4ee3\u8868\u5f53\u524d\u4fee\u590d\u7ba1\u7ebf\u7684\u6700\u7ec8\u573a\u666f\u3002",files:{}};
+CASES.omega_3chair = {title:"\u4e09\u6905 \u00b7 Stage2 \u65b0\u6d4b Omega",verdict:["Stage2 \u8bc1\u636e\u5df2\u590d\u7528","ok"],metrics:[],note:"\u6307\u5411 2026-12-10 fresh Stage2 \u8bc4\u4f30\u4ea7\u7269\uff0c\u672a\u91cd\u8dd1 Stage2\uff1b\u4e09\u6905\u540c\u6e90 Stage5 \u6700\u7ec8\u8d44\u4ea7\u72b6\u6001\u5355\u72ec\u6807\u6ce8\u3002",files:{}};
+CASES.omega_2chair = {title:"\u53cc\u6905 \u00b7 Stage2 \u65b0\u6d4b Omega",verdict:["Stage2 \u8bc1\u636e\u5df2\u590d\u7528","ok"],metrics:[],note:"\u6307\u5411 2026-12-10 fresh Stage2 \u8bc4\u4f30\u4ea7\u7269\uff0c\u672a\u91cd\u8dd1 Stage2\u3002Stage5 A/B \u7528\u7684\u662f\u5386\u53f2 v04 \u9884Stage5 GLB\uff0c\u4e0d\u662f\u8fd9\u7ec4 32 \u5e27 Omega \u5bfc\u51fa\u7269\u3002",files:{}};
+CASES['2chair_v04_ab'] = {title:"\u53cc\u6905\u74f6 v04 \u00b7 Stage5 \u5386\u53f2\u529f\u80fd A/B",verdict:["\u51e0\u4f55\u5bf9\u7167\u5df2\u5b8c\u6210\uff1b\u7269\u7406\u672a\u6d4b","warn"],metrics:[],note:"\u5bf9\u6bd4\u56fa\u5b9a\u5386\u53f2\u5b9e\u4f8b\u5173\u7cfb\u4e0b\u7684 RAS Stage5 \u4e0e MobRT \u539f\u751f\u4f4d\u7f6e\u4f18\u5316\uff1b\u4e0d\u662f\u672c\u8f6e\u65b0\u539f\u7247\u5168\u6d41\u7a0b\uff0c\u4e5f\u672a\u8fd0\u884c\u91ca\u653e\u7269\u7406\u3002",files:{}};
+const STAGE2 = {
+ omega_weixin:{title:"\u5fae\u4fe1 \u00b7 Stage2 \u5bf9\u9f50\u65b9\u6cd5\u5bf9\u6bd4",rows:[
+  ["\u5b9e\u9645\u6765\u6e90","test/output/2026-12-10/stage2-fresh-01/evaluation/omega-weixin\uff1b\u5df2\u5b58\u6863\uff0c\u4ec5\u590d\u7528"],
+  ["\u5e73\u9762\u6837\u672c","2,089 \u70b9\uff1b\u53c2\u8003\u9762\u4e2d\u4f4d\u504f\u5dee 0.0028\uff08VGGT \u5355\u4f4d\uff0c\u672a\u9a8c\u8bc1\u7c73\u5236\uff09"],
+  ["RAS baseline","\u5939\u89d2 177.42\u00b0\uff1b\u5730\u9762\u4e2d\u4f4d\u6b8b\u5dee 0.8129"],
+  ["\u70b9\u4e91\u5e73\u9762","1.80\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.0090\uff1b\u7559\u51fa\u786e\u8ba4"],
+  ["MobRT A geometry","2.62\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.0132\uff1b\u7559\u51fa\u786e\u8ba4"]
+ ],files:{comparison:"media/006_comparison.png",floor:"media/007_floor-mask-overlay.png",metrics:"media/008_metrics.json"},note:"\u6765\u81ea 2026-12-10 Stage2 fresh \u8bc4\u4f30\uff0c\u672c\u9875\u590d\u7528\u56fe\u8868\uff0c\u672a\u91cd\u8dd1\u3002\u89d2\u5ea6\u548c\u9ad8\u5ea6\u6b8b\u5dee\u4f7f\u7528 VGGT \u91cd\u5efa\u5355\u4f4d\uff0c\u672a\u8bc1\u660e\u4e3a\u7c73\u3002"},
+ omega_3chair:{title:"\u4e09\u6905 \u00b7 Stage2 \u5bf9\u9f50\u65b9\u6cd5\u5bf9\u6bd4",rows:[
+  ["\u5b9e\u9645\u6765\u6e90","test/output/2026-12-10/stage2-fresh-01/evaluation/omega-3chair\uff1b\u5df2\u5b58\u6863\uff0c\u4ec5\u590d\u7528"],
+  ["\u5e73\u9762\u6837\u672c","6,644 \u70b9\uff1b\u53c2\u8003\u9762\u4e2d\u4f4d\u504f\u5dee 0.0014\uff08VGGT \u5355\u4f4d\uff0c\u672a\u9a8c\u8bc1\u7c73\u5236\uff09"],
+  ["RAS baseline","1.12\u00b0\uff1b\u5730\u9762\u4e2d\u4f4d\u6b8b\u5dee 0.0458"],
+  ["\u70b9\u4e91\u5e73\u9762","0.17\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.0023\uff1b\u7559\u51fa\u786e\u8ba4"],
+  ["MobRT A geometry","27.11\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.5344\uff1b\u7559\u51fa\u786e\u8ba4"]
+ ],files:{comparison:"media/003_comparison.png",floor:"media/004_floor-mask-overlay.png",metrics:"media/005_metrics.json"},note:"\u6765\u81ea\u5df2\u5b8c\u6210\u7684 2026-12-10 Stage2 fresh \u8bc4\u4f30\uff1b\u4e0d\u5bf9\u4e09\u6905 Stage5 \u72b6\u6001\u4f5c\u63a8\u65ad\u3002"},
+ omega_2chair:{title:"\u53cc\u6905 \u00b7 Stage2 \u5bf9\u9f50\u65b9\u6cd5\u5bf9\u6bd4",rows:[
+  ["\u5b9e\u9645\u6765\u6e90","test/output/2026-12-10/stage2-fresh-01/evaluation/omega-2chair\uff1b\u5df2\u5b58\u6863\uff0c\u4ec5\u590d\u7528"],
+  ["\u5e73\u9762\u6837\u672c","4,718 \u70b9\uff1b\u53c2\u8003\u9762\u4e2d\u4f4d\u504f\u5dee 0.0017\uff08VGGT \u5355\u4f4d\uff0c\u672a\u9a8c\u8bc1\u7c73\u5236\uff09"],
+  ["RAS baseline","1.89\u00b0\uff1b\u5730\u9762\u4e2d\u4f4d\u6b8b\u5dee 0.4433"],
+  ["\u70b9\u4e91\u5e73\u9762","0.38\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.0048\uff1b\u7559\u51fa\u786e\u8ba4"],
+  ["MobRT A geometry","1.68\u00b0\uff1b\u4e2d\u4f4d\u6b8b\u5dee 0.4570\uff1b\u7559\u51fa\u786e\u8ba4"]
+ ],files:{comparison:"media/000_comparison.png",floor:"media/001_floor-mask-overlay.png",metrics:"media/002_metrics.json"},note:"\u6765\u81ea 2026-12-10 Stage2 fresh \u8bc4\u4f30\uff0c\u4e0d\u662f\u5386\u53f2 v04 GLB \u7684\u540c\u4e00\u7ec4\u7f51\u683c\u8f93\u5165\u3002VGGT \u5355\u4f4d\u672a\u9a8c\u8bc1\u4e3a\u7c73\u3002"}
+};
+const STAGE5 = {
+ '2chair_v04_ab':{title:"2chair-bottle v04 \u00b7 \u56fa\u5b9a\u5173\u7cfb\u4e0b RAS / MobRT \u51e0\u4f55\u5bf9\u6bd4",rows:[
+  ["\u5bf9\u7167\u7c7b\u578b","\u5386\u53f2\u529f\u80fd\u5bf9\u7167\uff1b\u4e0d\u662f\u65b0\u539f\u7247\u5168\u6d41\u7a0b"],
+  ["\u540c\u6e90\u8f93\u5165","final_scene_basic.glb SHA256 bcadc44e\u2026f169fc3\uff1bA/B \u4f7f\u7528\u540c\u4e00\u4efd\u526f\u672c"],
+  ["\u56fa\u5b9a\u5173\u7cfb","bag_0,bottle_0 \u2192 table_0\uff1bchair_0,chair_1,table_0 \u2192 floor\uff1b\u5386\u53f2 final_relations.json\uff0c\u65e0\u65b0 VLM"],
+  ["RAS Stage5","5/5 \u4fdd\u7559\uff1b\u5ba1\u8ba1 0 \u95ee\u9898 / 0 \u7a7f\u6a21\u5bf9\uff1bbag/bottle \u95f4\u9699 0 m\uff1b222 s"],
+  ["MobRT native","5/5 \u4fdd\u7559\uff1bSDF 41.8 s + \u6c42\u89e3 39.6 s\uff1bbottle \u95f4\u9699 +0.0007 m，XY\u5b9e\u9645\u63a5\u89e6\u8986\u76d6 100%"],
+  ["\u65b9\u5411\u5904\u7406","RAS Stage5 \u5b9e\u9645\u65cb\u8f6c\u90e8\u5206\u5b9e\u4f8b；MobRT B \u56fa\u5b9a\u540c\u4e00\u521d\u59cb\u671d\u5411，\u672a\u8fd0\u884c VLM canonicalization"],
+  ["MobRT bag_0","\u9009\u4e2d\u652f\u6491\u9762\u95f4\u9699 -0.422 m；XY\u6295\u5f71\u8986\u76d6 84.3%，\u5b9e\u9645\u63a5\u89e6\u8986\u76d6 0；SDF \u7a7f\u5165\u7387 7.64%，\u6700\u5927 0.0144 m"],
+  ["\u9996\u89c2\u6d4b\u4f4d\u59ff","\u70b9\u4e91mask\u7531H264\u8272\u5dee\u8fd1\u4f3c\u6062\u590d\uff1bbag A/B\u504f\u79fb 0.523/0.260 m\uff1bbottle 0.399/0.503 m"],
+  ["\u7269\u7406","\u672a\u8fd0\u884c SAPIEN \u6216\u91ca\u653e\u9a8c\u8bc1\uff1b\u53ea\u9a8c\u9759\u6001\u51e0\u4f55"]
+ ],files:{overlay:"media/solid_threeway.gif",ab:"media/solid_ab.gif",A:"#server-glb",B:"#server-glb",metrics:"media/028_branch_comparison.json",transforms:"media/029_transforms_before_after.json"},
+ note:"\u73b0\u6709\u5b9e\u4f8b\u7ea7 supported by \u5177\u4f53\u7236\u5b9e\u4f8bID \u53ef\u6620\u5c04\u5230 MobRT \u7684\u56fa\u5b9a parent\uff0c\u4f46\u672c\u6b21 bag \u652f\u6491\u7ed3\u679c\u5931\u8d25\u3002MobRT \u5355\u72ec\u4e0d\u80fd\u53d6\u4ee3 RAS \u7684\u65b9\u5411\u6821\u6b63\u3001\u8fb9\u6cbf\u5c45\u4e2d\u3001\u843d\u5730\u4e0e\u7a7f\u6a21\u6536\u655b\u3002\u7c7b\u522b\u7ea7\u5173\u7cfb\u987b\u5148\u89e3\u6790\u5b9e\u4f8bID\uff1bheld/unknown/inside \u672a\u5728\u672c\u6b21\u5b9e\u6d4b\uff0c\u5e94\u4fdd\u7559\u539f\u5173\u7cfb\uff0c\u4e0d\u5f3a\u5236\u843d\u5730\u6216\u6539parent\u3002"}
+};
+const DEFAULT_LABELS = [
+  ["v", "原视频"], ["c", "点云 360° 环绕（对齐后）"], ["r", "点云正面（对齐后）"],
+  ["s3", "Stage 3 GLB"], ["s5", "Stage 5 GLB"], ["f", "修复后场景"], ["m", "MobRT 仿真"]
+];
+
+const sel = document.getElementById("sel");
+Object.keys(CASES).forEach(k => {
+  const o = document.createElement("option");
+  o.value = k; o.textContent = CASES[k].title;
+  sel.appendChild(o);
+});
+const modeSel = document.getElementById("modeSel");
+
+function fig(caseKey, path, label) {
+  if (!path) return `<figure><div style="height:150px;display:flex;align-items:center;justify-content:center;border:1px dashed #dbe3ec;border-radius:6px;color:#5d7186;font-size:12px">该目录无此产物</div><figcaption>${label}</figcaption></figure>`;
+  return `<figure><img src="${path}" alt="${label}"><figcaption>${label}</figcaption></figure>`;
+}
+
+const FINAL_CURRENT = {
+ omega_weixin:{title:"微信 · 同源 Stage5 场景 + MobRT 部分物理回放",badge:"partial · MobRT passed=false",stage5CompareStatus:"已有本轮 RAS Stage5 GLB 与实际物理回放，但没有单独 MobRT 固定parent几何 A/B 分支；详情在最终回放视图。",rows:[
+  ["产物来源","2026-12-11 end-to-end-repair-01/weixin；同源修复资产，无历史库重用"],
+  ["关系来源","人工查阅原片帧 + 同源 SAM3/深度几何；27B 调用超时，未用 VLM 关系结果"],
+  ["Stage5 关系","椅子→地面；耳机盒→手（手持）；桌子→地面"],
+  ["Stage5 摆放审计","3/3 导出；1 个 ok，桌面悬空 0.572 m，手持盒子因无手部网格标为 unsupported；0 穿模对"],
+  ["SAPIEN / PhysX","12 s；椅子和桌子最后120帧各有120/120地面接触；耳机盒 0/120（kinematic_hold，无手部刚体）；check.passed=false"],
+  ["重力效果","桌子从Stage5初始悬空0.572 m后掉到地面；手持盒子保留位姿，承托关系仍未验证"],
+  ["同源深度叠加","source0/154/299 的中位深度误差分别0.489/0.267/0.268 m；投影对照可视化用，不代表像素级标定通过"],
+  ["动图解码","scene orbit 24帧；source view 6帧；physics GIF 96帧；MP4 144帧，均完整解码"],
+  ["源视频 SHA256","a76c626689c810f191eb619812a1721b26337cf33afb13588d3edefc51bece7e"]
+ ],media:[
+  {src:"media/017_scene_cloud_orbit.gif",alt:"同源点云与Stage5 GLB多视角",label:"同源对齐点云 + Stage5 GLB（24帧）"},
+  {src:"media/019_source_view_before_after.gif",alt:"源视频帧与MobRT视角轮廓",label:"源帧 0/154/299 与 settled 物体投影"},
+  {src:"media/014_physics.gif",alt:"SAPIEN PhysX partial replay",label:"SAPIEN / PhysX 真实回放（12 s，96帧，partial）"}
+ ],files:{
+  relations:"media/022_final_relations.json",
+  audit:"media/025_placement_audit.json",
+  result:"media/021_stage5_result.json",
+  acceptance:"media/013_acceptance.json",
+  check:"media/023_check.json",
+  sourceviews:"media/024_source_views.json",
+  mp4:"media/015_physics.mp4",
+  report:"media/012_REPORT.md",
+  scene_png:"media/018_scene_cloud_orbit.png",
+  source_png:"media/020_source_view_before_after.png",
+  physics_png:"media/016_physics.png"
+ },linkLabels:{glb:"Stage5 GLB",relations:"关系 JSON",audit:"摆放审计",result:"Stage5 记录",acceptance:"最终验收 JSON",check:"MobRT check.json",sourceviews:"source view 校准数据",mp4:"physics MP4",report:"运行报告",scene_png:"点云叠加 PNG",source_png:"源视角对照 PNG",physics_png:"物理回放截图"},note:"本例已生成实际物理动图，验收结论为 partial / passed=false：两个动态物体在最后120帧接触地面，手持盒子没有手部刚体，0/120帧可验证承托。视频轮廓图有可见深度残差，用于可视化核对，不当作精确相机标定验证。"},
+ omega_3chair:{title:"三椅 · 当前同源 Stage5 最终场景",badge:"Stage5 GLB 已完成；MobRT 物理未验",stage5CompareStatus:"同源 RAS Stage5 GLB 已存在；尚无本场景的 MobRT 固定parent A/B 或物理媒体。",rows:[
+  ["产物来源","2026-12-11 end-to-end-repair-01/3chair；同源 Stage5 实跑"],
+  ["实例与关系","9 个实例；bottle_0→table_0；两椅、桌、双cabinet、rack→floor；router/curtain parent_unverified"],
+  ["Stage5 几何审计","7/9 ok，2 个 parent_unverified 记为 unsupported；0 穿模对；bottle/table 间隙 -0.00038 m"],
+  ["MobRT 物理回放","未找到本轮同源物理媒体；未验证，不参照历史回放作通过结论"]
+ ],media:[],media_note:"当前有同源 RAS Stage5 GLB 与几何审计，本轮 MobRT 物理回放仍未测。",files:{
+  relations:"media/010_final_relations.json",
+  audit:"media/011_placement_audit.json",
+  pose:"media/009_stage5_instance_parent_and_pose_changes.json"
+ },linkLabels:{glb:"Stage5 GLB",relations:"关系 JSON",audit:"摆放审计",pose:"实例父关系 / 位姿变化"},note:"只链接当前同源 Stage5 产物，不用历史 GLB 或物理结果代替本轮缺少的验证。"}
+};
+function renderReplay(k) {
+  const live = FINAL_CURRENT[k];
+  if (live) {
+    const rows = live.rows.map(x => "<tr><th>" + x[0] + "</th><td>" + x[1] + "</td></tr>").join("");
+    const media = (live.media || []).map(m => '<figure><img src="' + m.src + '" alt="' + m.alt + '"><figcaption>' + m.label + '</figcaption></figure>').join("");
+    const mediaBlock = media ? '<div class="grid">' + media + '</div>' : '<div class="note">' + (live.media_note || "本视图暂无可验证的物理媒体。") + '</div>';
+    const links = Object.keys(live.files).map(key => '<a href="' + live.files[key] + '" target="_blank">' + live.linkLabels[key] + '</a>').join(' · ');
+    document.getElementById("view").innerHTML = '<div class="head"><h2>' + live.title + '</h2><span class="badge b-warn">' + live.badge + '</span></div><table>' + rows + '</table>' + mediaBlock + '<div class="note">' + live.note + '<p>' + links + '</p></div>';
+    return;
+  }
+  const c = CASES[k];
+  const rows = (c.metrics || []).map(x => "<tr><th>" + x[0] + "</th><td>" + x[1] + "</td></tr>").join("");
+  const labels = c.labels || DEFAULT_LABELS;
+  const grid = c.files && Object.keys(c.files).length ? labels.map(x => fig(k, c.files[x[0]], x[1])).join("") : '<div class="note">该案例目前没有本视图的同源最终场景或物理媒体；继续显示为未实测。</div>';
+  document.getElementById("view").innerHTML =
+    '<div class="head"><h2>' + c.title + '</h2><span class="badge b-' + c.verdict[1] + '">' + c.verdict[0] + '</span></div>' +
+    '<table>' + rows + '</table><div class="grid">' + grid + '</div>' +
+    '<div class="note">' + c.note + '<br><b>历史回放标记：</b>旧图廊内的视频、GLB 和 MobRT GIF 不代表本轮新 Stage5 实跑，也不代表本次 A/B 物理通过。</div>';
+}
+function renderUnavailable(k, mode) {
+  const c = CASES[k];
+  const label = mode === "stage5" ? "Stage5 RAS / MobRT 关系位置对照" : "Stage2 对齐方法对照";
+  const statusText = mode === "stage5" && FINAL_CURRENT[k]
+    ? FINAL_CURRENT[k].stage5CompareStatus
+    : "本例后续阶段尚未完成，已列入八例实跑任务；当前不能验收。";
+  document.getElementById("view").innerHTML =
+    '<div class="head"><h2>' + c.title + ' · ' + label + '</h2><span class="badge b-warn">本项未实测</span></div>' +
+    '<div class="note">' + statusText + '</div>';
+}
+function renderStage2(k) {
+  const d = STAGE2[k];
+  if (!d) return renderUnavailable(k, "stage2");
+  const rows = d.rows.map(x => "<tr><th>" + x[0] + "</th><td>" + x[1] + "</td></tr>").join("");
+  const grid = '<figure><img src="' + d.files.comparison + '" alt="Stage2 comparison"><figcaption>对齐方法与参考面</figcaption></figure>' +
+    '<figure><img src="' + d.files.floor + '" alt="floor mask overlay"><figcaption>地面掩膜及平面覆盖</figcaption></figure>';
+  document.getElementById("view").innerHTML =
+    '<div class="head"><h2>' + d.title + '</h2><span class="badge b-ok">既有 Stage2 证据</span></div>' +
+    '<table>' + rows + '</table><div class="grid">' + grid + '</div>' +
+    '<div class="note">' + d.note + '<br><a href="' + d.files.metrics + '" target="_blank">查看 Stage2 metrics.json</a></div>';
+}
+function renderStage5(k) {
+  const d = STAGE5[k];
+  if (!d) return renderUnavailable(k, "stage5");
+  const rows = d.rows.map(x => "<tr><th>" + x[0] + "</th><td>" + x[1] + "</td></tr>").join("");
+  const grid = '<figure><img src="' + d.files.overlay + '" alt="input/RAS/MobRT point cloud"><figcaption>调整前实体 / 我们的Stage5 / MobRT关系调整</figcaption></figure>' +
+    '<figure><img src="' + d.files.ab + '" alt="RAS vs MobRT same camera"><figcaption>RAS Stage5 vs MobRT 原生固定parent解（同相机，30 帧）</figcaption></figure>';
+  const links = '<p>两份GLB已生成并保存在服务器本轮目录；此处直接播放渲染对照。</p>';
+  document.getElementById("view").innerHTML =
+    '<div class="head"><h2>' + d.title + '</h2><span class="badge b-warn">历史功能对照 · 物理未测</span></div>' +
+    '<table>' + rows + '</table><div class="grid">' + grid + '</div><div class="note">' + d.note + links + '</div>';
+}
+function render(k, mode) {
+  if (mode === "stage2") return renderStage2(k);
+  if (mode === "stage5") return renderStage5(k);
+  return renderReplay(k);
+}
+
+sel.addEventListener("change", () => render(sel.value, modeSel.value));
+modeSel.addEventListener("change", () => render(sel.value, modeSel.value));
+// Eight scenes remain visible even when later stages are incomplete.
+const allScenes = [
+ ['omega_weixin','微信视频','weixin','新实体3件；物理部分通过，源位置仍有偏差'],
+ ['omega_3chair','三椅与瓶子','3chair','新实体9件；瓶子接触通过，两个支撑关系未确认'],
+ ['omega_2chair','双椅与瓶子','2chair','保留成功基线；关系调整对照采用历史资产副本'],
+ ['omega_151','HOI4D 151','151','只有本轮点云；后续新资产及物理未完成'],
+ ['omega_002','HOI4D 002','hoi4d002','本轮点云已生成，地板/主墙条件不足；后续未完成'],
+ ['omega_112','HOI4D 112','hoi4d112','本轮点云已生成，地板高度未通过；后续未完成'],
+ ['omega_egodex11','EgoDex 11','egodex11','本轮点云已生成，真实房间地板未验证；后续未完成'],
+ ['omega_egodex101','EgoDex 101','egodex101','本轮点云已生成，真实房间地板未验证；后续未完成']
+];
+sel.innerHTML='';
+for(const [key,name,folder,status] of allScenes){
+ CASES[key]={...(CASES[key]||{}),title:name,note:status,verdict:[status,'warn']};
+ const o=document.createElement('option');o.value=key;o.textContent=name;sel.appendChild(o);
+}
+STAGE5.omega_2chair=STAGE5['2chair_v04_ab'];
+FINAL_CURRENT.omega_3chair.badge='已生成9件实体与新物理回放；整体部分通过';
+FINAL_CURRENT.omega_3chair.rows=FINAL_CURRENT.omega_3chair.rows.filter(r=>r[0]!=='MobRT 物理回放');
+FINAL_CURRENT.omega_3chair.rows.push(['本轮物理回放','9对象全部导入；瓶子→桌面接触120/120、无漂移；家具为静态几何检查；路由器和窗帘支撑未确认，整体未通过']);
+FINAL_CURRENT.omega_3chair.media=[
+ {src:'media/threechair_scene_cloud_orbit.gif',alt:'三椅实体网格和同源点云',label:'三椅：本轮GLB实体表面 + 点云'},
+ {src:'media/threechair_source_view_before_after.gif',alt:'三椅首帧对照',label:'三椅：原视频首帧与本轮实体'},
+ {src:'media/threechair_physics_raw_stage5.gif',alt:'三椅本轮物理回放',label:'三椅：本轮MobRT物理回放，整体部分通过'}
+];
+FINAL_CURRENT.omega_3chair.note='上述媒体均来自原始final_scene_stage5.glb，不使用后续contactfit候选替代。瓶子支撑通过，两个关系仍未确认。';
+FINAL_CURRENT.omega_3chair.files.acceptance='media/threechair_acceptance.json';
+FINAL_CURRENT.omega_3chair.linkLabels.acceptance='本轮验收记录';
+const oldStage2=renderStage2;
+renderStage2=function(k){
+ const scene=allScenes.find(x=>x[0]===k);
+ if(false) oldStage2(k); else document.getElementById('view').innerHTML='<div class="head"><h2>'+scene[1]+' · 本轮点云</h2></div><div class="note">'+scene[3]+'</div>';
+ const box=document.createElement('div');box.className='grid';box.innerHTML='<figure><img src="media/cloud_'+scene[2]+'.gif" alt="本轮三维点云"><figcaption>本轮三维点云旋转；这是点云，不是实体网格</figcaption></figure>';
+ document.getElementById('view').appendChild(box);
+};
+const oldReplay=renderReplay;
+renderReplay=function(k){
+ if(FINAL_CURRENT[k])return oldReplay(k);
+ const scene=allScenes.find(x=>x[0]===k);
+ document.getElementById('view').innerHTML='<div class="head"><h2>'+scene[1]+' · 实体与物理</h2></div><div class="note">'+scene[3]+'。此处没有本轮完整的新实体/新回放，不用历史视频替代。请切换到“点云与重力”。</div>';
+};
+modeSel.options[0].textContent='点云与重力（Stage2）';
+modeSel.options[1].textContent='实体位置调整对比（Stage5）';
+modeSel.options[2].textContent='本轮实体与物理回放';
+document.querySelector('.hint').textContent='从本批或历史案例中选择场景，分别查看点云、实体和仿真。';
+const explain=document.createElement('p');explain.className='note';explain.textContent='图例：调整前实体＝进入Stage5前的GLB；我们的Stage5＝RAS管线调整结果；MobRT关系调整＝相同资产和关系交给MobRT后的结果。RAS不是另一个输入数据集。';document.querySelector('.bar').after(explain);
+for(const k of ["omega_weixin","omega_3chair"]){FINAL_CURRENT[k].media.sort((a,b)=>Number(!a.src.includes("physics"))-Number(!b.src.includes("physics")));}
+for(const [key,file] of [['omega_weixin','weixin_solid.gif'],['omega_3chair','3chair_solid.gif']]){
+ FINAL_CURRENT[key].media.unshift({src:'media/'+file,alt:'实体GLB三角面渲染',label:'关系调整后的实体GLB：不透明表面、光照和阴影'});
+}
+const previousStage5=renderStage5;
+renderStage5=function(k){
+ if(k==='omega_2chair')return previousStage5(k);
+ if(FINAL_CURRENT[k]){
+  const c=FINAL_CURRENT[k];document.getElementById('view').innerHTML='<div class="head"><h2>'+CASES[k].title+' · 关系调整后的实体GLB</h2></div><div class="grid"><figure><img src="'+c.media[0].src+'"><figcaption>本轮RAS Stage5实体表面渲染</figcaption></figure></div><div class="note">'+c.note+' 本例尚无同资产MobRT关系调整A/B，仿真回放请切换第三项。</div>';return;
+ }return previousStage5(k);
+};
+FINAL_CURRENT.omega_2chair={title:'双椅 · 实体GLB与成功基线复核',badge:'实体已渲染；新物理回放进行中',rows:[['实体来源','v04 Stage5资产，非本轮新建资产'],['新物理','原成功GLB隔离副本重放中，与v04 Stage5哈希不同，单独记来源']],media:[{src:'media/2chair_solid.gif',alt:'双椅实体GLB',label:'双椅v04 Stage5实体：真实三角面'},{src:'media/2chair_sourcecloud.gif',alt:'双椅v04点云',label:'双椅v04确切来源点云，辅助核对'}],files:{},linkLabels:{},note:'双椅成功原件保留，不把另一份GLB的检查结论套到本图。'};
+const q=new URLSearchParams(location.search);sel.value = q.get("scene") || "omega_3chair";
+modeSel.value = q.get("mode") || "replay";
+render(sel.value, modeSel.value);
+</script>
+<script>document.addEventListener("click",e=>{if(e.target.tagName==="IMG")window.open(e.target.src,"_blank")})</script></body>
+</html>

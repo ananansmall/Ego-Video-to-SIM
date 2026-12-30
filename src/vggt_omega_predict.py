@@ -194,7 +194,7 @@ def vggt_omega_predict(images, model):
 
     Returns:
         dict (格式与 vggt_predict() 完全一致):
-          - point_cloud_data:   trimesh.PointCloud, 置信度百分位50过滤后的合并点云
+          - point_cloud_data:   trimesh.PointCloud, 默认按置信度第35百分位过滤的合并点云（保留高分端）
           - colors:             numpy (S, H, W, 3) uint8, RGB帧
           - depths:             numpy (S, H, W), 深度图 (exp激活, 始终正值)
           - extrinsics:         numpy (S, 4, 4), camera-from-world 外参
@@ -252,4 +252,5 @@ def vggt_omega_predict(images, model):
         "world_points": world_points_out,
         "world_points_conf": world_points_conf,
         "intrinsic": intrinsic_out,
+        "intrinsics_per_frame": predictions_np["intrinsic"].copy(),
     }

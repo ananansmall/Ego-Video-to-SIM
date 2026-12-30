@@ -607,7 +607,7 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         # --vggt_resolution: 官方 loader 的 image_resolution 参数 (默认 512=
         # 官方 balanced 预处理)。调高可提升小物体的 token 分辨率, 代价是
         # 显存 ~1.6x/2.4x(attention)。
-        sampled_ids = [] if export_agent1 else None
+        sampled_ids = []
         frames = load_vggt_omega_frames(
             input_video, max_frames, source_frames=sampled_ids,
             image_resolution=getattr(args, "vggt_resolution", 512) or 512).to(device)
@@ -714,6 +714,18 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         else:
             alignment_stage = "stage4_geocalib"
 
+    floor_audit = None
+    if export_agent1:
+        from src.geometry_utils import verify_floor_alignment
+        R, t, floor_audit = verify_floor_alignment(
+            vggt_prediction_results["world_points"], floor_masks, R, t, camera_positions)
+        if alignment_stage.endswith("_FAILED"):
+            floor_audit.update(status="unverified", reason="alignment_failed")
+        floor_audit["source_frames"] = list(map(int, sampled_ids)) if vggt_model_type == "vggt_omega" else []
+        floor_audit["final_up_raw"] = R[2].tolist()
+        if floor_audit["status"] == "geometry_consistent":
+            floor_masks = [floor_masks[j] for j in floor_audit["selected_mask_indices"]]
+
     # 独立GeoCalib方向交叉验证：只记录角差/质量，不替换已选R,t。
     _geocalib_crosscheck_info = None
     if geocalib_crosscheck or geocalib_crosscheck_cache:
@@ -767,7 +779,18 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         np.asarray(t, dtype='<f8').tobytes(order='C')
     ).hexdigest()
     vggt_prediction_results['_stage2_transform_fingerprint'] = _stage2_transform_fingerprint
+    if vggt_model_type == "vggt_omega" and len(sampled_ids) == n_frames_rgb:
+        vggt_prediction_results['_contact_source_frames'] = sampled_ids
 
+    if floor_audit and _geocalib_crosscheck_info:
+        delta = _geocalib_crosscheck_info.get("direction_difference_deg")
+        reliable_geo = (_geocalib_crosscheck_info.get("independent") is True and
+                        _geocalib_crosscheck_info.get("status") == "direction_compared_candidate_available")
+        floor_audit["independent_direction_available"] = bool(reliable_geo and delta is not None)
+        if reliable_geo and delta is not None and (not np.isfinite(delta) or delta > 10.):
+            floor_audit["direction_conflict"] = True
+            if floor_audit["status"] == "geometry_consistent":
+                floor_audit.update(status="unverified", reason="geocalib_direction_conflict")
     coord_align_info = {
         "alignment_stage": alignment_stage,
         "R": R.tolist(),
@@ -776,6 +799,7 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         "transform_fingerprint_scheme": "sha256(float64-le R row-major || t)",
         "method_detail": alignment_info,
         "independent_geocalib_crosscheck": _geocalib_crosscheck_info,
+        "floor_alignment_audit": floor_audit,
         "extrinsics_before_first_frame": extrinsics_before[0].tolist(),
         "extrinsics_after_first_frame": extrinsics_after[0].tolist(),
         "n_frames": n_frames_rgb,
@@ -814,7 +838,31 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         np.savetxt(os.path.join(output_path, 'extrinsics', f"{i}.txt"), extrinsic)
 
     sam3_image_model = unload_model(sam3_image_model)
+    if floor_audit:
+        from view.render_case import gravity_profile
+        aligned = vggt_prediction_results["world_points"]
+        floor_points = [aligned[int(row["frame_id"])][np.asarray(row["mask"]).squeeze() > 0][::25]
+                        for row in floor_masks] if floor_audit["status"] == "geometry_consistent" else []
+        profile = (aligned[:, ::5, ::5].reshape(-1, 3).copy(),
+                   vggt_prediction_results["colors"][:, ::5, ::5].reshape(-1, 3).copy(),
+                   np.vstack(floor_points) if floor_points else np.empty((0, 3)))
+        vggt_prediction_results["_gravity_profile"] = profile
+        gravity_profile(output_path, *profile, label="重力点云" if floor_points else "地板未确认")
+    if floor_audit and floor_audit["status"] != "geometry_consistent":
+        raise RuntimeError("Stage 2 floor unverified: " + floor_audit["reason"]
+                           + "; inspect " + coord_align_path)
 
+    if export_agent1:
+        from tools.agent1_export import save_masks
+        save_masks(output_path, vggt_prediction_results, wall_masks, floor_masks)
+    return segment_stage2(output_path, categories_and_relations, vggt_prediction_results,
+                          wall_masks, floor_masks, total_video_frames, _s2_start, export_agent1)
+
+
+def segment_stage2(output_path, categories_and_relations, vggt_prediction_results,
+                   wall_masks, floor_masks, total_video_frames, _s2_start, export_agent1):
+    n_frames_rgb = len(vggt_prediction_results["colors"])
+    detected_categories = list(categories_and_relations)
     # SAM3 video模型: 逐类别分割+跟踪
     sam3_video_model = load_sam3_video_model()
     video_path = os.path.join(output_path, 'color')
@@ -953,21 +1001,22 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
     except Exception as _e:
         print(f"   ⚠️ mask 质量过滤失败 (不影响主流程): {_e}", flush=True)
 
-    # 构建 images_dict: frame_id → RGB image
-    colors = vggt_prediction_results['colors']
-    images_dict = {}
-    for fid, img in enumerate(colors):
-        images_dict[fid] = img.copy()  # RGB, (H, W, 3)
+    if not export_agent1 or os.getenv("RAS_KEEP_PRE_DEDUP") == "1":
+        # 构建 images_dict: frame_id → RGB image
+        colors = vggt_prediction_results['colors']
+        images_dict = {}
+        for fid, img in enumerate(colors):
+            images_dict[fid] = img.copy()  # RGB, (H, W, 3)
 
-    # === 保留去重前的掩码与图像供离线复核 ===
-    _pre_dedup_path = os.path.join(output_path, '_pre_dedup_masks.pkl')
-    import pickle as _pk
-    _pk.dump({
-        'all_masks': all_masks,
-        'images_dict': images_dict,
-        'world_points': vggt_prediction_results['world_points'],
-    }, open(_pre_dedup_path, 'wb'), protocol=5)
-    print(f"   [SAVE] 去重前数据已保存到 {_pre_dedup_path}", flush=True)
+        # === 保留去重前的掩码与图像供离线复核 ===
+        _pre_dedup_path = os.path.join(output_path, '_pre_dedup_masks.pkl')
+        import pickle as _pk
+        _pk.dump({
+            'all_masks': all_masks,
+            'images_dict': images_dict,
+            'world_points': vggt_prediction_results['world_points'],
+        }, open(_pre_dedup_path, 'wb'), protocol=5)
+        print(f"   [SAVE] 去重前数据已保存到 {_pre_dedup_path}", flush=True)
 
     # 跨类去重
     json_categories_set = set(categories_and_relations.keys())
@@ -991,7 +1040,21 @@ def run_stage2(input_video, output_path, categories_and_relations, max_frames=12
         vggt_prediction_results['colors'], deduplicated_all_masks,
         os.path.join(output_path, 'instance_masks.mp4'),
     )
-    sam3_video_model = unload_model(sam3_video_model)
+    # The predictor wraps a CUDA model and session state but has no .to().
+    # Drop the caller's reference before collecting cycles and returning blocks.
+    import gc
+    sam3_video_model.handle_request(request=dict(type="close_session", session_id=session_id))
+    sam3_video_model.shutdown()
+    del sam3_video_model
+    gc.collect()
+    if torch.cuda.is_initialized():
+        reserved_before = torch.cuda.memory_reserved()
+        torch.cuda.empty_cache()
+        free, total = torch.cuda.mem_get_info()
+        print(f"[Stage2 -> SAM3D] parent pid={os.getpid()} "
+              f"allocated={torch.cuda.memory_allocated() / 2**30:.2f} GiB "
+              f"reserved={reserved_before / 2**30:.2f}->{torch.cuda.memory_reserved() / 2**30:.2f} GiB "
+              f"device free={free / 2**30:.2f}/{total / 2**30:.2f} GiB", flush=True)
 
     print(f"✅ Stage 2 完成 ({time.time()-_s2_start:.1f}s)", flush=True)
     return vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks
@@ -1129,48 +1192,34 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
             print(f"      {_i['instance_name']}: pick={_i['pick_frame']} "
                   f"place={_i['place_frame']} conf={_i['confidence']:.2f}", flush=True)
 
-        # ── EgoFound3R 手接触检测 (用户语义: 受力接触=pick, 离开=place) ──
-        # 接触是抓取的直接物理量, 位移峰只是它的下游表现 (先抓后动)。
-        # 有接触事件 → 覆盖位移法结果 (位移法结果留档参考);
-        # 失败或无事件 → 保留位移法结果 (兜底)。
+        # Preserve every motion window. Projected contacts are evidence, not object IDs.
+        _pp_status['displacement_interactions'] = list(_pp_interactions)
         try:
             from src.egofound_pick_place import detect_interactions as _ego_detect
-            _ego_its, _ego_dbg = _ego_detect(
+            _rows, _ego_dbg = _ego_detect(
                 args.input_video, output_path,
                 frame_ratio=pick_place_result.get('frame_ratio'),
-                all_masks=deduplicated_all_masks)
+                all_masks=deduplicated_all_masks, motions=_pp_interactions,
+                source_frames=vggt_prediction_results.get('_contact_source_frames'),
+                world_points=vggt_prediction_results['world_points'],
+                w2c=vggt_prediction_results['extrinsics'])
             _pp_status['egofound'] = _ego_dbg
-            if _ego_its:
-                _pp_status['displacement_interactions'] = list(_pp_interactions)
-                _pp_interactions = _ego_its
-                _pp_dynamic = {i['instance_name'] for i in _pp_interactions}
-                _pp_status['n_interactions'] = len(_pp_interactions)
-                _pp_status['detection_source'] = 'egofound_contact'
-                pick_place_result['interactions'] = _ego_its
-                # 回写 pick_place_frames.json: 此前只改内存, json 还是位移法
-                # 的结果 (实测 wx-v06: 位移 0 事件 → json 空, M1 读到 0)
-                try:
-                    _pp_json = os.path.join(output_path, "pick_place_frames.json")
-                    _pp_out = dict(pick_place_result)
-                    _pp_out['detection_source'] = 'egofound_contact'
-                    with open(_pp_json, 'w', encoding='utf-8') as _f:
-                        json.dump(_pp_out, _f, indent=1, ensure_ascii=False)
-                except Exception as _e3:
-                    print(f"   ⚠️ pick_place_frames.json 回写失败: {_e3}", flush=True)
-                print(f"   🤚 EgoFound3R 手接触检测: {len(_ego_its)} 个事件 "
-                      f"(覆盖位移法, debug={_ego_dbg})", flush=True)
-                for _i in _ego_its:
-                    print(f"      {_i['instance_name']}: pick={_i['pick_frame']} "
-                          f"place={_i['place_frame']} conf={_i['confidence']:.2f}",
-                          flush=True)
-            else:
-                _pp_status['detection_source'] = 'displacement_fallback'
-                print("   🤚 EgoFound3R 手接触检测: 无事件, 保留位移法结果", flush=True)
+            _pp_status['detection_source'] = 'motion_with_contact_audit'
         except Exception as _e2:
+            _rows = [dict(i, association='motion_only', contact_confirmed=False)
+                     for i in _pp_interactions]
             _pp_status['detection_source'] = 'displacement_fallback'
             _pp_status['egofound_error'] = str(_e2)[:200]
-            print(f"   ⚠️ EgoFound3R 手接触检测失败 ({_e2}), 保留位移法结果",
-                  flush=True)
+        _pp_status['n_proximity_candidates'] = sum(
+            i['association'] == 'motion_and_proximity_candidate' for i in _rows)
+        _pp_interactions = _rows
+        pick_place_result.update(interactions=_rows, detection_source=_pp_status['detection_source'])
+        _pp_json = os.path.join(output_path, 'pick_place_frames.json')
+        with open(_pp_json + '.tmp', 'w', encoding='utf-8') as _f:
+            json.dump(pick_place_result, _f, indent=2, ensure_ascii=False, allow_nan=False)
+        os.replace(_pp_json + '.tmp', _pp_json)
+        vggt_prediction_results["_stage5_pick_candidates"] = list(_rows)
+        print(f"Stage 3.7 motion windows={len(_rows)}, proximity candidates={_pp_status['n_proximity_candidates']}", flush=True)
     except Exception as _e:
         _pp_interactions, _pp_dynamic = [], set()
         _pp_status = {'available': False, 'reason': str(_e)}
@@ -1346,8 +1395,8 @@ def run_stage3(output_path, vggt_prediction_results, deduplicated_all_masks):
                 if not np.any(valid):
                     continue
                 pts = pointmap[valid]
-                confs = world_points_conf[fid][valid]
-                finite = np.all(np.isfinite(pts), axis=-1)
+                confs = np.asarray(world_points_conf[fid]).squeeze()[valid]
+                finite = np.all(np.isfinite(pts), axis=-1) & np.isfinite(confs) & (confs > 0)
                 if not np.any(finite):
                     continue
                 # 自适应置信度阈值: 取 conf 的 10th percentile，避免硬编码 1.5 过滤过多点
@@ -2364,6 +2413,9 @@ def main(args):
     print(f"📝 VLM对话日志将保存到: {os.path.join(args.output_path, 'vlm_conversation.jsonl')}", flush=True)
 
     # ── Stage 1: VGGT引导的智能物体发现 ──
+    if args.resume_from:
+        from tools.agent1_export import restore_inputs
+        restored = restore_inputs(args)
     _t1 = time.time()
     if getattr(args, "scene_json", None):
         # 手工提供正确类别 → 跳过 VLM 检测 (它在大场景上会 hallucinate:
@@ -2398,6 +2450,9 @@ def main(args):
         "source_json": os.path.abspath(stage1_json),
         "source_json_sha256": _stage1_sha,
     }
+    if args.resume_from:
+        _stage1_provenance["resume_ras"] = os.path.abspath(args.resume_ras)
+        _stage1_provenance["relation_source"] = "cached_or_corrected_labels"
     with open(_prov_path, "w", encoding="utf-8") as _f:
         json.dump(_stage1_provenance, _f, ensure_ascii=False, indent=2)
         _f.write("\n")
@@ -2405,129 +2460,196 @@ def main(args):
 
     # ── Stage 2: VGGT 3D重建 + SAM3空间去重 ──
     _t2 = time.time()
-    vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks = run_stage2(
-        args.input_video, args.output_path, categories_and_relations,
-        max_frames=args.max_frames, vggt_model_type=args.vggt_model, export_agent1=args.export_agent1,
-        vlm_checkpoint=vlm_checkpoint,
-        geocalib_crosscheck=(getattr(args, "stage2_geocalib_crosscheck", False) or
-                             bool(getattr(args, "stage2_geocalib_cache", None))),
-        geocalib_crosscheck_cache=getattr(args, "stage2_geocalib_cache", None),
-    )
+    if args.resume_from:
+        vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks, saved, total_frames = restored
+        if args.resume_from == "masks":
+            _, deduplicated_all_masks, _, _ = segment_stage2(
+                args.output_path, categories_and_relations, vggt_prediction_results,
+                wall_masks, floor_masks, total_frames, _t2, args.export_agent1)
+    else:
+        vggt_prediction_results, deduplicated_all_masks, wall_masks, floor_masks = run_stage2(
+            args.input_video, args.output_path, categories_and_relations,
+            max_frames=args.max_frames, vggt_model_type=args.vggt_model, export_agent1=args.export_agent1,
+            vlm_checkpoint=vlm_checkpoint,
+            geocalib_crosscheck=(getattr(args, "stage2_geocalib_crosscheck", False) or
+                                 bool(getattr(args, "stage2_geocalib_cache", None))),
+            geocalib_crosscheck_cache=getattr(args, "stage2_geocalib_cache", None),
+        )
     _stage2_time = time.time() - _t2
 
-    # ── Stage 3: 最优视角资产生成 + 多票验证 ──
-    _t3 = time.time()
-    all_instances, all_optimal_frame_ids, deduplicated_all_masks = run_stage3(
-        args.output_path, vggt_prediction_results, deduplicated_all_masks,
-    )
-    _stage3_time = time.time() - _t3
+    if args.export_agent1 and args.resume_from in (None, "masks"):
+        from tools.agent1_export import save_masks
+        save_masks(args.output_path, vggt_prediction_results, wall_masks, floor_masks,
+                   deduplicated_all_masks, stage1_json)
+    if args.stop_after == "2":
+        return
+    if args.resume_from in ("register", "5"):
+        from pathlib import Path
+        from tools.rescale_meshes_by_pointcloud import basic_instances
+        import shutil
+        old = Path(args.resume_ras)
+        _, all_instances, _ = basic_instances(old, saved, native=True)
+        all_optimal_frame_ids = saved["all_optimal_frame_ids"]
+        walls_info = saved["walls_info"]
+        categories_and_relations = saved["categories_and_relations"]
+        for cat, items in all_instances.items():
+            if len(items) != len(deduplicated_all_masks.get(cat, [])):
+                raise ValueError("Stage 3 mask count mismatch: "+cat)
+        pose_history = _record_pose_stage(all_instances, categories_and_relations, "basic_refinement")
+        _stage3_time = _base_time = 0
+        if args.resume_from == "5":
+            shutil.copyfile(old/"final_scene_basic.glb", Path(args.output_path)/"final_scene_basic.glb")
+        else:
+            from tools.rescale_meshes_by_pointcloud import refine_first_frame_registration
+            refine_first_frame_registration(all_instances, deduplicated_all_masks,
+                vggt_prediction_results["world_points"], vggt_prediction_results["world_points_conf"],
+                args.output_path)
+            save_final_glb(all_instances, args.output_path, "final_scene_basic.glb")
+            pose_history = _record_pose_stage(all_instances, categories_and_relations, "registration", pose_history)
+    else:
+        # ── Stage 3: 最优视角资产生成 + 多票验证 ──
+        _t3 = time.time()
+        all_instances, all_optimal_frame_ids, deduplicated_all_masks = run_stage3(
+            args.output_path, vggt_prediction_results, deduplicated_all_masks,
+        )
+        _stage3_time = time.time() - _t3
+        if os.getenv("RAS_STATIC_BACKGROUND") == "1":
+            from tools.agent1_export import save_static_background
+            background = save_static_background(args.output_path, vggt_prediction_results,
+                                                wall_masks, floor_masks, deduplicated_all_masks)
+            print("Static wall/floor evidence:", background or "insufficient coverage", flush=True)
 
-    # ── 尺寸校准: 点云校准 SAM3D 尺度漂移 (方案B, docs/SAM3D_SCALE_DRIFT_REPORT.md) ──
-    # 必须在基础精修/all_instances.pkl 保存/Stage4/5 之前: 下游全部使用校准后尺寸
-    _scale_report_p = os.path.join(args.output_path, "scale_calibration_report.json")
-    try:
-        from tools.rescale_meshes_by_pointcloud import rescale_all_instances
-        _t_rescale = time.time()
-        all_instances = rescale_all_instances(
-            args.output_path, all_instances, all_optimal_frame_ids,
-            report_path=_scale_report_p, instance_masks=deduplicated_all_masks)
-        print(f"✅ 尺寸校准完成 ({time.time() - _t_rescale:.1f}s)", flush=True)
-    except Exception as _e:
-        # 尺度校准失败会被静默降级 (k=1), 下游拿到的尺度漂移原样带入
-        # (实测 wxD 圆凳 0.15m)。traceback + 落盘清单, 让失败可见。
-        import traceback as _tb
-        print(f"⚠️ 尺寸校准失败, 使用原始尺寸继续: {_e}", flush=True)
-        _tb.print_exc()
+        # ── 尺寸校准: 点云校准 SAM3D 尺度漂移 (方案B, docs/SAM3D_SCALE_DRIFT_REPORT.md) ──
+        # 必须在基础精修/all_instances.pkl 保存/Stage4/5 之前: 下游全部使用校准后尺寸
+        _scale_report_p = os.path.join(args.output_path, "scale_calibration_report.json")
         try:
-            with open(_scale_report_p, "w", encoding="utf-8") as _f:
-                json.dump({"status": "failed", "error": str(_e),
-                           "traceback": _tb.format_exc()}, _f, ensure_ascii=False, indent=1)
-        except Exception:
-            pass
+            from tools.rescale_meshes_by_pointcloud import rescale_all_instances
+            _t_rescale = time.time()
+            all_instances = rescale_all_instances(
+                args.output_path, all_instances, all_optimal_frame_ids,
+                report_path=_scale_report_p, instance_masks=deduplicated_all_masks, world_points=vggt_prediction_results["world_points"])
+            print(f"✅ 尺寸校准完成 ({time.time() - _t_rescale:.1f}s)", flush=True)
+        except Exception as _e:
+            # 尺度校准失败会被静默降级 (k=1), 下游拿到的尺度漂移原样带入
+            # (实测 wxD 圆凳 0.15m)。traceback + 落盘清单, 让失败可见。
+            import traceback as _tb
+            print(f"⚠️ 尺寸校准失败, 使用原始尺寸继续: {_e}", flush=True)
+            _tb.print_exc()
+            try:
+                with open(_scale_report_p, "w", encoding="utf-8") as _f:
+                    json.dump({"status": "failed", "error": str(_e),
+                               "traceback": _tb.format_exc()}, _f, ensure_ascii=False, indent=1)
+            except Exception:
+                pass
+            if args.export_agent1:
+                raise
 
-    # ── 基础精修: floor/wall/embedded (始终执行，与main.py一致，在Stage4之前) ──
-    _t_base = time.time()
-    walls_info = get_walls_info(vggt_prediction_results['world_points'], wall_masks)
+        # ── 基础精修: floor/wall/embedded (始终执行，与main.py一致，在Stage4之前) ──
+        if os.getenv("RAS_FIRST_FRAME_REFINE","1") == "1":
+            from tools.rescale_meshes_by_pointcloud import refine_first_frame_registration
+            refine_first_frame_registration(all_instances, deduplicated_all_masks,
+                vggt_prediction_results["world_points"], vggt_prediction_results.get("world_points_conf"),
+                args.output_path)
+        _t_base = time.time()
+        walls_info = get_walls_info(vggt_prediction_results['world_points'], wall_masks)
 
-    # 同步 categories_and_relations: 移除在去重/3D资产生成中丢失的类别
-    surviving_categories = set(all_instances.keys())
-    lost_categories = set(categories_and_relations.keys()) - surviving_categories
-    if lost_categories:
-        print(f"\n⚠️  以下类别在去重/3D生成中丢失，从 categories_and_relations 中移除:", flush=True)
-        for cat in sorted(lost_categories):
-            print(f"    🚫 {cat}: {categories_and_relations[cat]}", flush=True)
-        categories_and_relations = {k: v for k, v in categories_and_relations.items() if k in surviving_categories}
+        # 同步 categories_and_relations: 移除在去重/3D资产生成中丢失的类别
+        surviving_categories = set(all_instances.keys())
+        lost_categories = set(categories_and_relations.keys()) - surviving_categories
+        if lost_categories:
+            print(f"\n⚠️  以下类别在去重/3D生成中丢失，从 categories_and_relations 中移除:", flush=True)
+            for cat in sorted(lost_categories):
+                print(f"    🚫 {cat}: {categories_and_relations[cat]}", flush=True)
+            categories_and_relations = {k: v for k, v in categories_and_relations.items() if k in surviving_categories}
 
-    print(f"\n{'='*70}", flush=True)
-    print(f"🔧 基础精修: floor/wall/embedded", flush=True)
-    print(f"{'='*70}", flush=True)
+        print(f"\n{'='*70}", flush=True)
+        print(f"🔧 基础精修: floor/wall/embedded", flush=True)
+        print(f"{'='*70}", flush=True)
 
-    # 保存初始3D资产摆放结果 (GLB #1)
-    save_final_glb(all_instances, args.output_path, "final_scene_initial.glb")
+        # 保存初始3D资产摆放结果 (GLB #1)
+        save_final_glb(all_instances, args.output_path, "final_scene_initial.glb")
 
-    # 记录初始位姿
-    pose_history = _record_pose_stage(all_instances, refined_relations if 'refined_relations' in dir() else categories_and_relations, "initial")
+        # 记录初始位姿
+        pose_history = _record_pose_stage(all_instances, refined_relations if 'refined_relations' in dir() else categories_and_relations, "initial")
 
-    # ── floor 关系坐实 (必须在基础精修之前) ──
-    # VLM 常把桌上/托盘上的物体判成 floor; 基础精修会把 floor 物体砸到 z=0,
-    # 之后 5.15 看到"在地上"就不再改挂 (实测 egodex_32 screwdriver 躺在
-    # tray 上却被砸到地面)。这里用类别级关系构造实例级 dict 先做坐实检查,
-    # 已改挂具名支撑物的实例在下方基础精修中跳过 (交给 Stage 5 的 5.2)。
-    _floor_repaired = set()
-    try:
-        from src.sp_refinement import repair_floor_relations
-        _inst_rel = {f"{_c}_{_i}": categories_and_relations[_c]
-                     for _c, _lst in all_instances.items() for _i in range(len(_lst))}
-        _r2, _n_fr = repair_floor_relations(all_instances, _inst_rel, verbose=True)
-        if _n_fr:
-            _floor_repaired = {n for n, rr in _r2.items() if rr != _inst_rel.get(n)}
-            print(f"  🔧 floor 关系坐实: {_n_fr} 个实例改挂具名支撑物 "
-                  f"{sorted(_floor_repaired)} (基础精修跳过, 交给 5.2)", flush=True)
-    except Exception as _e:
-        print(f"  ⚠️ floor 关系坐实检查失败 (继续基础精修): {_e}", flush=True)
+        # ── floor 关系坐实 (必须在基础精修之前) ──
+        # VLM 常把桌上/托盘上的物体判成 floor; 基础精修会把 floor 物体砸到 z=0,
+        # 之后 5.15 看到"在地上"就不再改挂 (实测 egodex_32 screwdriver 躺在
+        # tray 上却被砸到地面)。这里用类别级关系构造实例级 dict 先做坐实检查,
+        # 已改挂具名支撑物的实例在下方基础精修中跳过 (交给 Stage 5 的 5.2)。
+        _floor_repaired = set()
+        try:
+            from src.sp_refinement import repair_floor_relations
+            _inst_rel = {f"{_c}_{_i}": categories_and_relations[_c]
+                         for _c, _lst in all_instances.items() for _i in range(len(_lst))}
+            _r2, _n_fr = repair_floor_relations(all_instances, _inst_rel, verbose=True)
+            if _n_fr:
+                _floor_repaired = {n for n, rr in _r2.items() if rr != _inst_rel.get(n)}
+                print(f"  🔧 floor 关系坐实: {_n_fr} 个实例改挂具名支撑物 "
+                      f"{sorted(_floor_repaired)} (基础精修跳过, 交给 5.2)", flush=True)
+        except Exception as _e:
+            print(f"  ⚠️ floor 关系坐实检查失败 (继续基础精修): {_e}", flush=True)
 
-    for category, category_instances in all_instances.items():
-        relationship = categories_and_relations[category]
-        # zip 截断防护: all_optimal_frame_ids 与实例数不匹配时, zip 会静默
-        # 丢弃尾部实例 (不精修、不留痕)。提前告警, 让数量不一致暴露出来。
-        _n_ids = len(all_optimal_frame_ids.get(category, []))
-        if _n_ids != len(category_instances):
-            print(f"  ⚠️ 基础精修: {category} 实例数 {len(category_instances)} != "
-                  f"optimal_frame_ids 数 {_n_ids}, 尾部 "
-                  f"{abs(len(category_instances) - _n_ids)} 个实例将被跳过精修", flush=True)
-        for instance_id, (optimal_frame_id, instance_info) in enumerate(zip(all_optimal_frame_ids[category], category_instances)):
-            if f"{category}_{instance_id}" in _floor_repaired:
-                print(f"  跳过基础精修: {category}_{instance_id} → 已改挂具名支撑物 (交给 5.2)", flush=True)
-                continue
-            if relationship == "supported_by_floor" or relationship == "supported by floor":
-                print(f"  基础精修: {category}_{instance_id} → supported by floor", flush=True)
-                instance_info = refine_supported_by_floor_object(instance_info)
-            elif relationship == "embedded_in_wall" or relationship == "embedded in wall":
-                print(f"  基础精修: {category}_{instance_id} → embedded in wall", flush=True)
-                instance_info = refine_embedded_in_wall_object(instance_info, walls_info)
-            elif relationship == "attached_to_wall" or relationship == "attached to wall":
-                print(f"  基础精修: {category}_{instance_id} → attached to wall", flush=True)
-                extrinsic = vggt_prediction_results['extrinsics'][optimal_frame_id]
-                camera_pos = -extrinsic[:3, :3].T @ extrinsic[:3, 3]
-                instance_info = refine_attached_to_wall_object(instance_info, walls_info, camera_pos)
-            elif relationship == "held by hand":
-                print(f"  跳过精修: {category}_{instance_id} → held by hand (保持VGGT位置)", flush=True)
-                continue
-            else:
-                continue
-            category_instances[instance_id] = instance_info
+        for category, category_instances in all_instances.items():
+            relationship = categories_and_relations[category]
+            # zip 截断防护: all_optimal_frame_ids 与实例数不匹配时, zip 会静默
+            # 丢弃尾部实例 (不精修、不留痕)。提前告警, 让数量不一致暴露出来。
+            _n_ids = len(all_optimal_frame_ids.get(category, []))
+            if _n_ids != len(category_instances):
+                print(f"  ⚠️ 基础精修: {category} 实例数 {len(category_instances)} != "
+                      f"optimal_frame_ids 数 {_n_ids}, 尾部 "
+                      f"{abs(len(category_instances) - _n_ids)} 个实例将被跳过精修", flush=True)
+            for instance_id, (optimal_frame_id, instance_info) in enumerate(zip(all_optimal_frame_ids[category], category_instances)):
+                if f"{category}_{instance_id}" in _floor_repaired:
+                    print(f"  跳过基础精修: {category}_{instance_id} → 已改挂具名支撑物 (交给 5.2)", flush=True)
+                    continue
+                if relationship == "supported_by_floor" or relationship == "supported by floor":
+                    print(f"  基础精修: {category}_{instance_id} → supported by floor", flush=True)
+                    instance_info = refine_supported_by_floor_object(instance_info)
+                elif relationship == "embedded_in_wall" or relationship == "embedded in wall":
+                    print(f"  基础精修: {category}_{instance_id} → embedded in wall", flush=True)
+                    instance_info = refine_embedded_in_wall_object(instance_info, walls_info)
+                elif relationship == "attached_to_wall" or relationship == "attached to wall":
+                    print(f"  基础精修: {category}_{instance_id} → attached to wall", flush=True)
+                    extrinsic = vggt_prediction_results['extrinsics'][optimal_frame_id]
+                    camera_pos = -extrinsic[:3, :3].T @ extrinsic[:3, 3]
+                    instance_info = refine_attached_to_wall_object(instance_info, walls_info, camera_pos)
+                elif relationship == "held by hand":
+                    print(f"  跳过精修: {category}_{instance_id} → held by hand (保持VGGT位置)", flush=True)
+                    continue
+                else:
+                    continue
+                category_instances[instance_id] = instance_info
 
-    # 保存基础精修后的结果 (GLB #2, Stage3产物, 供 run_post_pipeline.py 作为固定起点)
-    save_final_glb(all_instances, args.output_path, "final_scene_basic.glb")
+        # 保存基础精修后的结果 (GLB #2, Stage3产物, 供 run_post_pipeline.py 作为固定起点)
+        save_final_glb(all_instances, args.output_path, "final_scene_basic.glb")
+        if args.export_agent1 and "_gravity_profile" in vggt_prediction_results:
+            from view.render_case import gravity_profile
+            gravity_profile(args.output_path, *vggt_prediction_results["_gravity_profile"],
+                            glb=os.path.join(args.output_path, "final_scene_basic.glb"),
+                            label="基础网格与点云", profile_name="basic_profile.gif")
 
-    # 记录基础精修位姿变化
-    pose_history = _record_pose_stage(all_instances, categories_and_relations, "basic_refinement", pose_history)
-    _base_time = time.time() - _t_base
+        # 记录基础精修位姿变化
+        pose_history = _record_pose_stage(all_instances, categories_and_relations, "basic_refinement", pose_history)
+        _base_time = time.time() - _t_base
 
     import pickle
     pkl_path = os.path.join(args.output_path, "all_instances.pkl")
+    from tools.stage5_a03 import pack_support_masks
+    from tools.agent1_export import digest
+    _support_cache = {
+        "basic_sha256": digest(os.path.join(args.output_path, "final_scene_basic.glb")),
+        "basic_poses": {f"{cat}_{i}": np.asarray(obj["T"]).copy()
+                        for cat, group in all_instances.items() for i, obj in enumerate(group)},
+        "support_masks_v1": pack_support_masks(deduplicated_all_masks),
+        # Structural masks are separate from actors. Keep the sampled frame grid.
+        "room_masks_v1": pack_support_masks({"wall": [wall_masks], "floor": [floor_masks]}),
+        "support_source_frames": vggt_prediction_results.get("_contact_source_frames"),
+        "support_pick_candidates": vggt_prediction_results.get("_stage5_pick_candidates"),
+    }
     with open(pkl_path, 'wb') as f:
         pickle.dump({
+            **_support_cache,
             'all_instances': all_instances,
             'all_optimal_frame_ids': all_optimal_frame_ids,
             'categories_and_relations': categories_and_relations,
@@ -2536,6 +2658,8 @@ def main(args):
         }, f)
     print(f"💾 all_instances.pkl 已保存: {pkl_path}", flush=True)
 
+    if args.stop_after == "3":
+        return
     # ── Stage 4: 迭代视觉-空间对齐 (可选，默认关闭) ──
     _stage4_time = 0
     if args.enable_stage4:
@@ -2571,7 +2695,11 @@ def main(args):
             from tools.stage5_a03 import run as run_a03
             refined_relations = run_a03(
                 args.output_path, all_instances, deduplicated_all_masks,
-                vggt_prediction_results["colors"])
+                vggt_prediction_results["colors"], stage1_json=stage1_json,
+                source_frames=vggt_prediction_results.get("_contact_source_frames"),
+                interactions=vggt_prediction_results.get("_stage5_pick_candidates"),
+                relation_map=args.support_map,
+                observations=vggt_prediction_results)
         else:
             all_instances, refined_relations = run_stage5(
                 args.output_path, categories_and_relations, all_instances,
@@ -2619,6 +2747,7 @@ def main(args):
             import pickle as _pk
             with open(pkl_path, 'wb') as f:
                 _pk.dump({
+                    **_support_cache,
                     'all_instances': all_instances,
                     'all_optimal_frame_ids': all_optimal_frame_ids,
                     'categories_and_relations': categories_and_relations,
@@ -2833,6 +2962,21 @@ def main(args):
     if args.export_agent1:
         from tools.agent1_export import publish
         publish(args.output_path, args.input_video, glb_path)
+        if "_gravity_profile" in vggt_prediction_results:
+            from view.render_case import gravity_profile
+            gravity_profile(args.output_path, *vggt_prediction_results["_gravity_profile"],
+                            glb=glb_path, label="实体与点云叠加")
+    if args.stop_after == "5":
+        return
+    if os.getenv("RAS_ROOM_3DGS") == "1":
+        import subprocess as _gs_proc, sys as _gs_sys
+        if not args.export_agent1:
+            raise ValueError("RAS_ROOM_3DGS requires --export_agent1")
+        _gs_out = os.path.join(args.output_path, "view", "room-3dgs")
+        if not os.path.isfile(os.path.join(_gs_out, "views", "manifest.json")):
+            _gs_proc.run([_gs_sys.executable, "-m", "tools.room_3dgs",
+                          "--ras-dir", os.path.abspath(args.output_path), "--out", os.path.abspath(_gs_out)],
+                         cwd=os.path.dirname(os.path.abspath(__file__)), check=True)
     run_view_posthook(args, glb_path)
     if args.export_agent1:
         from tools.agent1_export import record_checks
@@ -2947,10 +3091,20 @@ if __name__ == "__main__":
                         help="Validate the Stage 5 GLB with the optional MobRT simulation backend")
     parser.add_argument("--export_agent1", action="store_true",
                         help="Write Real2SimGripper inputs under a fresh RUN/ras and RUN/ras_map")
+    parser.add_argument("--resume_from", choices=["masks","3","register","5"])
+    parser.add_argument("--resume_ras", help="Trusted source RUN/ras (read only)")
+    parser.add_argument("--support_map", help="Corrected MobRT parent JSON")
+    parser.add_argument("--stop_after", choices=["2","3","5"])
     args = parser.parse_args()
     # RUN/ras is the standard Agent 1 destination, including scripted launches.
     if args.input_video and args.output_path and os.path.basename(os.path.abspath(args.output_path)) == "ras":
         args.export_agent1 = True
+    if bool(args.resume_from) != bool(args.resume_ras):
+        parser.error("Supply both --resume_from and --resume_ras")
+    if (args.resume_from or args.stop_after or args.support_map) and not args.export_agent1:
+        parser.error("Module controls require Agent 1 RUN/ras")
+    if args.resume_from and args.stop_after and int(args.stop_after) < {"masks":2,"3":3,"register":3,"5":5}[args.resume_from]:
+        parser.error("Stop precedes resume")
     if args.export_agent1:
         # Independent diagnostic only. Never replace the selected world frame.
         args.stage2_geocalib_crosscheck = True

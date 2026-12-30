@@ -148,7 +148,7 @@
         all_instances=all_instances,
         refined_relations=refined_relations,
         walls_info=walls_info,
-        vlm_checkpoint="/mnt/data/lza/models/Qwen3.5-9B",
+        vlm_checkpoint="sensenova-6.8-flash",
         scene_dir="outputs/232",
     )
 
@@ -157,7 +157,7 @@
     python3 -m tools.refine_inter_object_placement \
         --input_glb outputs/232/final_scene_basic.glb \
         --relations_json assets/json_configs/232_refined.json \
-        --vlm_checkpoint /mnt/data/lza/models/Qwen3.5-9B
+        --vlm_checkpoint sensenova-6.8-flash
 
     输出: outputs/232/final_scene_refined.glb
 """
@@ -200,15 +200,12 @@ GEOM_ALIGNED_TOL = 0.15
 
 SP_REFINE_MAP: Dict[str, callable] = {}
 
-DEFAULT_VLM_CHECKPOINT = "/mnt/data/lza/models/Qwen3.5-9B"
+DEFAULT_VLM_CHECKPOINT = "sensenova-6.8-flash"
 
 
 def _resolve_vlm_checkpoint(checkpoint_arg):
-    if checkpoint_arg and os.path.exists(checkpoint_arg):
-        return checkpoint_arg
-    if os.path.exists(DEFAULT_VLM_CHECKPOINT):
-        return DEFAULT_VLM_CHECKPOINT
-    return None
+    from tools.sensenova_client import DEFAULT_MODEL, validate_model
+    return validate_model(checkpoint_arg or DEFAULT_MODEL)
 
 
 # VLM 模型加载和推理函数已从 src/vlm_logger 导入，不再在此处定义
@@ -526,11 +523,9 @@ def vlm_lookup_placement_strategy(supported_name, supporter_name, all_pairs,
                 if strategy in VALID_STRATEGIES:
                     votes[strategy] += 1
             else:
-                n_vote_failed += 1
-                first_error = first_error or "VLM 未返回可解析的 JSON"
+                raise ValueError(f"SenseNova placement response did not match existing JSON schema for {supported_name}: {raw_text[:160]}")
         except Exception as e:
-            n_vote_failed += 1
-            first_error = first_error or f"{type(e).__name__}: {e}"
+            raise RuntimeError(f"SenseNova placement vote failed for {supported_name} ({src}): {e}") from e
 
     if n_vote_failed:
         print(f"      ⚠️ [strategy_vote] {supported_name}: "
@@ -638,11 +633,9 @@ def _judge_refinement_degree_with_vlm(vlm_model, vlm_processor, image,
         elif "correct" in result:
             return "correct"
         else:
-            # 无法解析, 默认 minor
-            return "minor"
+            raise ValueError(f"SenseNova placement-degree response was not major/minor/correct: {result[:160]}")
     except Exception as e:
-        print(f"      ⚠️ VLM精修程度判断失败: {e}, 默认 minor", flush=True)
-        return "minor"
+        raise RuntimeError(f"SenseNova placement-degree request failed: {e}") from e
 
 
 def _compute_penetration_depth(supported_info, supporter_info):
@@ -1108,7 +1101,7 @@ _PEN_SURFACE_TOL_FALLBACK = 0.01
 _PEN_MIN_INSIDE = 3
 
 
-def _check_mesh_penetration_fcl(mesh_a, mesh_b):
+def _check_mesh_penetration_fcl(mesh_a, mesh_b, *, any_hit=False):
     """使用FCL精确碰撞检测判断mesh_a是否穿入mesh_b
 
     相比旧版AABB+顶点采样方法，FCL提供:
@@ -1126,6 +1119,8 @@ def _check_mesh_penetration_fcl(mesh_a, mesh_b):
         from trimesh.collision import CollisionManager
         manager = CollisionManager()
         manager.add_object("b", mesh_b)
+        if any_hit:
+            return manager.in_collision_single(mesh_a), None, None
         collides, contacts = manager.in_collision_single(mesh_a, return_data=True)
         if not collides or not contacts:
             return False, 0.0, 2
@@ -1144,6 +1139,8 @@ def _check_mesh_penetration_fcl(mesh_a, mesh_b):
         sep_axis = int(np.argmax(np.abs(avg_normal)))
         return True, float(max_depth), sep_axis
     except (ImportError, ValueError):
+        if any_hit:
+            raise RuntimeError("Bounded floor check requires python-fcl")
         return _check_mesh_penetration_legacy(mesh_a, mesh_b)
 
 
@@ -1212,6 +1209,89 @@ def _check_mesh_penetration_legacy(mesh_a, mesh_b, n_samples=500):
     penetration_depth = float(np.mean(dists[dists < _PEN_SURFACE_TOL_FALLBACK])) + 0.005
 
     return True, penetration_depth, sep_axis
+
+
+
+def separate_floor_groups(meshes, mapping, *, max_checks=48, seconds=25):
+    """One bounded pass over floor roots. Inputs are world-space Z-up meshes."""
+    import itertools
+    import time
+    start = time.monotonic()
+    roots = sorted(n for n in meshes if mapping.get(n) == "floor")
+    groups = {n: {n} for n in roots}
+    for n in meshes:
+        parent = n
+        seen = set()
+        while parent in mapping and parent not in roots and parent not in seen:
+            seen.add(parent)
+            parent = mapping[parent]
+        if parent in groups:
+            groups[parent].add(n)
+    report = dict(checks=0, moves=[], unresolved=[], complete=False)
+    offsets = {n: np.zeros(3) for n in meshes}
+
+    def collides(a, b):
+        if time.monotonic() - start >= seconds:
+            raise TimeoutError
+        overlap = _get_aabb_overlap(a, b)
+        if not overlap[0] or min(overlap[1:]) <= 1e-5:
+            return False
+        if report["checks"] >= max_checks:
+            raise TimeoutError
+        report["checks"] += 1
+        lo = np.maximum(a.bounds[0], b.bounds[0]) - 1e-6
+        hi = np.minimum(a.bounds[1], b.bounds[1]) + 1e-6
+        clipped = []
+        for mesh in (a, b):
+            # Keep every triangle whose bounding box intersects the common box.
+            vertices = np.asarray(mesh.vertices)
+            faces = np.asarray(mesh.faces)
+            mask = np.ones(len(faces), dtype=bool)
+            for axis in range(3):
+                values = vertices[:, axis][faces]
+                mask &= ~((values < lo[axis]).all(1) | (values > hi[axis]).all(1))
+            if not mask.any():
+                return False
+            ids, inverse = np.unique(faces[mask].ravel(), return_inverse=True)
+            clipped.append(trimesh.Trimesh(vertices[ids], inverse.reshape(-1, 3), process=False))
+        return bool(_check_mesh_penetration_fcl(*clipped, any_hit=True)[0])
+
+    def try_move(actor, other):
+        group = groups[actor]
+        box, obstacle = meshes[actor].bounds, meshes[other].bounds
+        candidates = []
+        for axis in (0, 1):
+            for sign in (-1, 1):
+                gap = (obstacle[1,axis] - box[0,axis] if sign > 0
+                       else box[1,axis] - obstacle[0,axis]) + .003
+                delta = np.eye(3)[axis] * sign * gap
+                if np.linalg.norm(offsets[actor] + delta) <= .15 * min(meshes[actor].extents[:2]):
+                    candidates.append(delta)
+        for delta in sorted(candidates, key=np.linalg.norm):
+            shifted = {n: meshes[n].copy().apply_translation(delta) for n in sorted(group)}
+            if any(collides(m, meshes[n]) for m in shifted.values() for n in meshes if n not in group):
+                continue
+            for n, mesh in shifted.items():
+                offsets[n] += delta
+                meshes[n] = mesh
+            report["moves"].append(dict(actor=actor, obstacle=other, group=sorted(group),
+                                        delta=delta.tolist()))
+            return True
+        return False
+
+    try:
+        for a, b in itertools.combinations(roots, 2):
+            if not collides(meshes[a], meshes[b]):
+                continue
+            if np.prod(meshes[a].extents) > np.prod(meshes[b].extents):
+                a, b = b, a
+            if not (try_move(a, b) or try_move(b, a)):
+                report["unresolved"].append([a, b])
+        report["complete"] = True
+    except TimeoutError:
+        report["stop"] = "collision_check_budget"
+    report["seconds"] = time.monotonic() - start
+    return offsets, report
 
 
 def resolve_penetrations(all_instances, refined_relations=None, verbose=True,
@@ -2107,9 +2187,7 @@ def refine_inter_object_relations(all_instances, refined_relations,
     if use_vlm:
         resolved_ckpt = _resolve_vlm_checkpoint(vlm_checkpoint)
         if not resolved_ckpt:
-            use_vlm = False
-            if verbose:
-                print(f"\n⚠️ VLM模型未找到，回退到规则匹配", flush=True)
+            raise RuntimeError("Stage5 placement requires SenseNova 6.8")
 
     if use_vlm:
         if verbose:
@@ -2655,8 +2733,8 @@ def main():
                         help='输出 GLB 文件路径（默认为输入同目录下 *_refined.glb）')
     parser.add_argument('--instances_pkl', type=str, default=None,
                         help='[可选] all_instances pickle 路径')
-    parser.add_argument('--vlm_checkpoint', type=str, default=None,
-                        help=f'VLM模型路径 (默认: {DEFAULT_VLM_CHECKPOINT})')
+    parser.add_argument('--vlm_checkpoint', type=str, default=DEFAULT_VLM_CHECKPOINT,
+                        help='固定 SenseNova VLM 模型 (sensenova-6.8-flash)')
     parser.add_argument('--scene_dir', type=str, default=None,
                         help='场景输出目录（含 optimal_frames/ 和 keyframes/，VLM用）')
 

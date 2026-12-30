@@ -14,6 +14,44 @@
 
 旧 tools/asset_reuse.py 按类别导入历史网格。mainv3 中只有 stage5_method 不等于 mobrt 且未禁用时才调用。它不负责本节的同源成果复用。禁止从别的场景按名称拼入网格或位姿。
 
+### Stage 5 首次放置与复核证据
+
+在 tools/stage5_a03.py 中，request_support 接受同一次 Stage 3 的实例、去重后掩膜和采样图。首问最多 4 对原图和标注图。优先覆盖实例，同覆盖时选择能显示更多首次定位的帧，剩余名额用于补足首个位置。first_observation_anchor.frame_id 必须匹配该实例的有效掩膜，缺失时取最早非空掩膜作为候选。编号属于采样序列，需用同跑次 ras_map/source.json 对回原片。
+
+当子物体的水平包围盒与父物体相交面积低于自身面积的 35%，或父节点疑似抽屉、门、把手时，追加复核标记。此比例仅用于筛查，不能替代碰撞检测。复核最多带两对初始上下文和两对未使用视角，未回复的请求项标 unknown。查看 a03-*/support_check.json 中 initial_mapping、anchor_sample_frames、initial_sample_frames、review_sample_frames、anchor_not_shown、review_without_extra_view、review_omitted。relations_scene_graph.json 的 integrity 保留剩余警告。缺证据时字段可为 null。solver 成功只代表求解完成。
+
+旧跑次的 _pre_dedup_masks.pkl 与去重后 ID 不保证相同。禁止按下标直接拼接。已执行 Stage 5 的 all_instances.pkl 可能已写回最终位姿，禁止再次叠加调整。只查关系时使用 request_support，在隔离工作目录的上一级放同源 final_scene_basic.glb。传入 relation_map 会跳过 VLM。
+
+### 抓取前的关系与物理诊断
+
+mainv3 将本次抓取候选与 Omega 采样到原片的映射传入 stage5_a03.run。每个目标取最早 pick_frame / pick_window 起点作保守边界。只将早于边界的帧送给该目标。候选不等于接触真值。无映射或没有抓取前证据的动态目标记 unknown。静态目标仍可补视角。不同允许帧集合分组请求，可能增加请求次数。检查 support_check.json 的 pick_cutoff_source_frames、sample_frames_by_target、no_pre_pick_evidence。前两项分别用原片和采样编号。
+
+新 all_instances.pkl 保留 support_masks_v1、support_source_frames、support_pick_candidates。仅加载受信任的本地缓存，用 tools.stage5_a03.unpack_support_masks 恢复去重后布尔掩膜及帧号。保留同源 RGB、GLB、指纹和实例对应性核对，不能由掩膜恢复未保存的位姿。旧文件缺字段时不得拿去重前掩膜直接对号。
+
+仿真端 RAS_DETAIL_COLLIDERS 仅作诊断，逗号分隔实例 ID，按局部凸块生成碰撞体并区分缓存。未指定仍沿用原策略。固定家具诊断在 scene_verify 输出 fixed_supports，不能计作自由落地通过。先查接触历史、父体角度，再查表面间隙。背景优先用同坐标系下剔除动态目标和手的静态观测作视觉层，默认不进碰撞。地面和桌面需有几何与接触证据才能参与物理。这是后续设计，当前不自动生成背景。
+
+### 落地与背景候选（12-26，尚未做物理回归）
+
+- 默认 A03 用 _snap_to_surface 平移到最近顶点接触 Z=0，再按父子层级就位。旧 add_ground_and_legs 仅非 MobRT 分支调用，含固定米制桌高，不能直接用于 A1 相对尺度。A03 没有默认执行完整 _settle_furniture。
+- 单变量 RAS_FLOOR_FIT=1 只为落地且托住其他物体的实例尝试倾角修正。底部薄层接触投影是否覆盖包围盒中心仅是稳定性的几何近似。原有支撑充分时保持姿态。使用相同实例、至少两个采样帧的高置信点与网格对照，在凸包底面候选中找不超过 12° 且配准残差增量不超过短边 0.5% 的旋转，再执行原落地与逐层求解。查看 A03 metrics.json 的 floor_fit、floor_snap_translation 和 transforms_before_after.json。复核真实接触、倾角、物体原位。没有点云证据就不转，不补虚构桌腿。不能靠固定家具通过。
+- 新物理记录 check.json 的 support_motion 每 10 步及末步采样。落地支撑相对起始局部 Z 轴倾斜超过 5° 时标记自动复核异常。5° 是本轮预警阈值。原物理接触标准保持不变。历史结果没有此字段，不能当作已通过这项复核。
+- 单独设 RAS_STATIC_BACKGROUND=1，mainv3 用校正后点云、墙地掩膜、置信度和去重后前景排除生成 view/static_background.npz。仅保留至少两帧支持的体素。通过原 view/render_case.py 调用仿真，原机位回放在非实体像素投影观测颜色，source_views.json 记录背景覆盖。纯物理轨道视频和审核图不加背景。只读回放模式不会补渲染。不可见区域保留空白，错分或静止的人手仍可能残留。背景不改变碰撞、GLB 和验收。
+- 以上开关默认关闭。本轮四例交接保持原成功版本。不可将这四例作为新策略的成功证据。
+
+### MobRT A03 求解与中断恢复
+
+主线单次求解上限 1800 秒。082 的 25 个节点实测共 701 秒，包含距离场构建约 194 秒和布局求解约 445 秒。求解成功写出文件后仍需检查未决节点、同源 GLB 和 SAPIEN 接触。
+
+仅在原生 A03 已经写完而标准导出中断时使用 `tools.stage5_a03.finalize(output, work, instances, masks, stage1_json=None)`。output 为隔离的空白导出目录，含同源 final_scene_basic.glb 及 Stage 1 清单。work 为其直接子目录，含原生 metrics.json、relations.json、transforms_before_after.json、final_scene_mobrt_a03.glb、support_map.json 与可用的 support_raw_map.json。传入同次求解前的实例和去重后掩膜，函数会更新内存实例位姿。先核实帧映射与实例身份。函数核对输入、求解关系、输出网格的哈希及关系图并调用与主线相同的收尾逻辑。缺少实测依据时不得填充掩膜或沿用旧物理通过记录。
+
+### 从支撑关系到物理回放
+
+1. Stage 3 清晰帧建模，最早可靠观测定位。先核源帧映射、点云与相对尺度。错误掩膜或过大的支撑资产要回查上游。
+2. Stage 5 的 6.8 支撑判断会标记水平包围盒面积大于父级 1.5 倍的物体及抽屉、门、把手等可能附着部件。有额外视角时合并进既有复核请求。检查 A03 目录 support_check.json 的 initial_geometry_review 和 remaining_geometry_warnings。包围盒仅提示复核。固定连接无法用自由放置表达时保留未决。
+3. 仿真入口仍为 view/render_case.py 调用 simulation_generation/run_mobrt_scene.sh。自定义 final_scene_stage5.glb 用 RAS_IMPORT_POSE=refit 时，RAS_REFIT_POLICY 默认 auto，先走原摆放，只有同一支撑面上物体碰撞导致准备中止才在新临时目录重试一次。强制对照时分别设 legacy 或 observed_first。原姿态直放 stage5、初始快照和预置场景不触发重试。
+4. observed_first 优先大件，先试随父物体平移的原水平位置。局部搜索半径为父物体较短水平边的 20%，足迹覆盖至少 35%。检查地面及同层碰撞体，阈值为试验参数。顶点穿入检查可能漏掉边面交叉，仍需物理验证。查 refit_retry.json 和 placement.json 中的 refit_search。仿真位置变化不会写回 Stage 5 GLB。
+5. 核对导入数量、check.json、review.json 和源机位视频。物理接触通过不保证资产外形、漏件和原位正确。只读取本次创建的检查目录，历史结果用显式复用入口。
+
 ### 已验证成果登记（在本表原位维护）
 
 以下路径以服务器 src/agent合集/测试仿真agent 为根，B = test/output/2026-12-14/agent1-twenty-01。实物保持原路径，通过此表读取。表中局部通过不代表端到端通过。
@@ -40,6 +78,25 @@
 
 本版保存已运行的代码和已知失败。入口为仓库根目录的 `mainv3.py`。历史样例的成功项不能替代当前提交的独立复跑。
 
+## 支撑关系检查与补救
+
+以玩具车为例，箭头从物体指向直接承重者。正确关系应为“玩具车 → 床头柜 → 地板”。即使“玩具车 → 抽屉 → 地板”能走通，也要回看原帧，确认抽屉网格是否真的包含柜顶。关系完整、摆放正确、物理稳定分别验收。
+
+### 主线现状（7d8e5f8 加服务器工作区修改）
+
+1. Stage 1 识别物体，SAM3 分割实例。Stage 2 确定重力和点云坐标，Stage 3 在同一世界系生成并配准资产。先核对原帧里可见的目标与承重家具、掩码和 final_scene_basic.glb 实例。缺少柜体时，Stage 5 无法凭关系补出网格。
+2. tools/stage5_a03.py 自动路径从带实例标记的图中选最多 4 帧，请 VLM 为每件物体给出直接支撑者，每帧按原图、同帧标注图成对发送。Stage 1 批量识别只附图，不将服务器文件路径写入提示词。Stage 5 可额外回答 missing:<家具名>，作为未验证线索回查类别、掩码和网格。求解器仅接收已有 ID、floor 或 unknown，缺失线索转 unknown，不自动创建资产。缺少带标记的证据会报错。人工 relation_map 仅作对照，单独登记。
+3. issues() 沿父节点检查未知或不存在的对象、自环、循环和水平投影包围框分离。若全部指向 floor，也触发复核。有可用补帧时最多另选 2 帧，对可见疑点复问一次，再检查。查看同次 a03-*/support_check.json 和 support_map.json。复核后仍全为 floor 会阻塞当前求解，水平重叠也不能证明竖直接触。
+4. MobRT A03 按关系调整已有资产，核对 relations_scene_graph.json 和 final_scene_stage5.glb。SAPIEN 回放需另启 --enable_mobrt，核对实际导入名单、初始穿插、落稳位姿和指定支撑接触。仅有 GLB 或回放文件不能判定整场通过。
+5. 12-24 新增诊断（已有离线证据，未整链验证）：`tools/support_integrity.py` 逐件走完支撑链，给出 `direct_breaks`（首个断点类型 unknown / missing_asset / cycle / self_loop，水平冲突单列 geometric_conflicts）、`affected`（连带缺失实例）与 `chains`；`tools/stage5_a03.py` 的 `request_support` 不再对引用缺失资产的节点重复问 VLM，改写 `support_check.json` 并保留 `support_raw_map.json`；`run()` 写 `a03-*/support_integrity.json`、`ras/instance_reconciliation.json`，在 `relations_scene_graph.json` 附 `integrity`；`tools/agent1_export.py` 把清点表与物理导入/落稳名单写入 manifest，并记录 `ras/instance_reconciliation.json` 哈希。均只落证据，不改变 MobRT 求解与现有 `status/unresolved` 语义。
+
+### 验收与补救规则（含尚需人工核对的项目）
+
+- 逐件对照原帧 → 识别 → 掩码 → Stage 3 → 支撑图 → 最终 GLB → 物理导入。记录首次丢失位置。从首个错误阶段修复，仅重算受影响的下游。API 限流、响应解析失败单列，不能当作画面里没有物体。
+- 对每件自由放置的物体沿链追到有证据的地板。分别列出直接断点和受影响的所有物体。118 的积木 → 枕头 → unknown，直接断点是枕头，积木也受影响。不能只数 unresolved。复核仍无证据就保留未知，不自动接地。手持、穿戴、悬挂和固定物单列并说明证据，当前接口不能表达时标未支持。
+- 关系通但位置错，先看原帧、点云和 Stage 3 网格的高度、尺度、承重面，再对比 A03 调整前后及仿真初始姿态。若仅仿真出错，检查导入变换和碰撞体。不得靠改相机掩盖偏差。
+- 在原 REPORT.md 逐例写明应有、建成、导入、稳定的实例 ID 和数量，直接断点、连带缺失、补帧结果及证据路径。漏件仅报部分完成。完整通过须同时验证重力点云、彩色实体 GLB、同源物理回放。跨阶段清点与缺资产回查属于验收要求，已按上节写入诊断文件，尚未运行验证自动闭环。
+
 ## 从原视频到仿真的文件地图
 
 默认视频流程从 `mainv3.py` 启动。给每个源视频分配全新的绝对路径 `--output_path`。下表所有路径相对该目录。测试仿真使用 `agent合集/测试仿真agent/test/output/日期/批次/案例/`。先比对原片 SHA256、运行参数和实例 ID，再看渲染。没有显式指定输出目录时，历史默认仍指向 output_v2，验收时务必指定。
@@ -56,6 +113,14 @@
 | 调整后是否能仿真 | `a03-*/metrics.json`、`transforms_before_after.json`、`relations_scene_graph.json`、`final_scene_stage5.glb`、`view/` | 前两项在同一 a03 目录。核对位姿变化、穿透、支撑间隙及未决节点。SAPIEN 用最终 GLB 与同源图，单独检查释放漂移、颜色、接触及第一视角 |
 
 ## 如何读取抓取帧与放置帧
+
+### Stage 3.7 物体运动和接触的联合核对
+
+以位移检测保留的各段实例和原片帧为单位。EgoFound3R 提供手顶点接触概率，SAM 掩码提供二维归属。投影得分仅留在 dynamic_detection_status.json 的 egofound.projected_contacts，不能改写运动物体或合并两次取放。只有接触投影、没有物体运动时，保留诊断，不推断抓取。VLM 单独补入的窗口标记 vlm_only。
+
+VGGT Omega 传递实际抽取的源帧。对同帧、同手、同一实例，用可见且接触概率至少 0.5 的手顶点核对投影和物体点云。至少 3 个顶点落入实例掩码才记录该帧。按同帧相机中心估计世界单位到米的比例，至少 8 个相机对，拟合残差 P95 超过 30 mm 或尺度不可用时不判定三维接近。gap_m 取该帧第 3 小的顶点到物体点云最近距离。同侧至少 2 个不同源帧在 30 mm 内才标 motion_and_proximity_candidate。30 mm 是本轮诊断参数，尚未按实物标定。缺失帧表、深度、运动或尺度证据时不得计为已确认接触。
+
+pick_place_frames.json 的 interactions 供动态场景处理，motion_only 只表示运动线索。contact_confirmed 保持 false。A2 还需按手侧、物体身份、原片和独立证据确认接触窗，A3 才能验证物理抓放。日志分列运动数和三维接近候选数。旧缓存如需重判，使用同一跑次的去重后掩码与原始采样表。预去重掩码只能用于排查。
 
 Stage 3.7 入口为 `src/pick_place_detector.py`，最终读取本跑次落盘的 `pick_place_frames.json`。按 interactions 数组逐次取 instance_name、pick_frame、place_frame。存在 pick_window、place_window、confidence 时一并记录。同一物体可能多次抓放，不能只保留最后一条。帧是模型估计，验证时回原片查看动作前后。
 
@@ -198,3 +263,83 @@ bash tools/run_ras.sh "$RUN" "$RAS/mainv3.py" --input_video "$VIDEO" --output_pa
 - 测试仿真agent 的 tools/run_ras.sh 默认使用服务器共享 Hugging Face 缓存并离线加载。可显式设置 HF_HUB_CACHE 和 HF_HUB_OFFLINE。模型缺失时核对缓存及实际加载日志。旧 _pre_dedup_masks.pkl 没有完整置信度及去重结果，不能当 Stage 3 输入。
 - tools/stage5_a03.py 把房间地板与桌面分开，缺少支撑实例时允许 unknown。全 floor 时优先使用尚未询问的补充帧复核一次。仍无物体支撑边时检查 support_check.json 与 support_map.json。A03 不支持全地面图，不能仅据此断言识别失败。
 - view/viewer_pages.py 在第四项优先展示同源 mesh，原相机回放由 media_sources.source_camera 指向本次物理目录中的 source_camera_replay.mp4。分别核对同一 run 的 render_case.json、review.json 与 check.json。源视角自动通过不等于人工确认几何质量。
+
+## 12-26 原20例补缺说明（代码已改，未实测）
+
+- 角色 tools/run_ras.sh 在没有显式 TORCH_HOME 时使用本次运行的 cache/torch。仅将与已登记 SHA256 一致的 GeoCalib pinhole.tar 链入空目标，来源 RAS_GEOCALIB_WEIGHTS 或 $HOME/.cache/torch/hub/geocalib/pinhole.tar。无匹配时保持库原有行为。旧下载进程不受影响。
+- Omega 的 --export_agent1 在 ras_map/ras_raw.npz 增存 K_per_frame，保留 K_mean。ras_map/source.json 的 camera_motion 使用原世界系相机中心和相对单位，独立验证默认 unverified。它不替换轨迹，历史数据不补造。相机改变时须联动重投影、点云、资产和原机位回放。
+- 新 ras/all_instances.pkl 的 room_masks_v1 由 tools.stage5_a03.unpack_support_masks 解包，wall、floor 各取第0组，搭配 support_masks_v1 使用。索引为采样帧，核对源帧映射和坐标变换。旧数据不自动补齐。背景仍由 RAS_STATIC_BACKGROUND=1 单独开启。
+- RAS_FLOOR_FIT=1 仅对有子物体的落地支撑启用。初始点网残差大于0.10先检查Stage 3。其余在12度以内最多取64个方向，要求底面支撑裕度至少0.025且残差增量不超过0.005，依次优先残差小、裕度大、角度小。查看 floor_fit.reason 及候选计数，未找到候选时保留原姿态。几何筛选不代替真实仿真。
+
+### SAPIEN 物理失败后的单次重试
+
+在 --export_agent1 --enable_mobrt 运行环境设置 RAS_PHYSICS_RETRY=1，使用 RAS_IMPORT_POSE=refit 和 RAS_REFIT_POLICY=auto。首次失败且物体清单完整、父节点已知、没有固定支撑、存在非地面子物体接触/漂移/穿地异常时，view/render_case.py 复用相同视频、GLB、关系图和相机，在独立目录用 observed_first 从观测位置局部重排一次。已因摆放冲突切换过则不重复。原来的 Stage 5 GLB 不变。只有重试的对象和父节点完全一致、无固定支撑、无遮挡验收错误、物理与原机位自动检查通过、支撑峰值倾角不超过5度、视频存在且进程正常时才选择重试结果。查首轮目录 physics_recovery.json、view/render_case.json 的 media.simulation.physics_recovery 和 agent1_manifest.json 的 checks。导入或落稳名单缺失时不得进入 review_required。此开关不修复缺件、错误关系或错误几何，原机位复核不能单独验证真实轨迹。
+
+## 12-27 Stage 2 地板复核（代码准备，未实测）
+仅 mainv3.py --export_agent1。src/geometry_utils.py 的 verify_floor_alignment 在既有房间变换后按不同帧对水平掩膜做高度与法向一致性检查。每帧最多一票，至少3帧且不低于采样帧的25%。候选倾角≤5°，组内法向差≤3°，高度容差为场景稳健跨度的1.2%，若平面下两倍容差之外的点超过5%则拒绝该组。相机侧、原点和有效独立GeoCalib方向（分歧超过10°）冲突时暂停。阈值为待标定初值。几何一致时修正原始R/t后统一应用到点云与相机，method_detail 为初选信息，最终值读 coordinate_alignment.json 的 R、t、floor_alignment_audit。未通过保留诊断点云、相机及JSON，停止建模。未见地板时可能无法判定，仅台面可见仍可能误判，几何一致不代表已验证真实地板或家具稳定。
+
+### 重力优先验收
+--export_agent1 先在 ras/view/gravity/floor_profile.gif 输出等比例旋转侧视，黄色虚线为Z=0，青色为通过复核的掩膜采样点，未确认时只显示观测。Stage 2 未确认时停止。导出成功再由同一个 view/render_case.py gravity_profile 叠加原始点云和同坐标Stage 5橙色网格顶点，保存 mesh_profile.gif。需要服务器DroidSansFallbackFull和DejaVuSans字体。静态几何与动力学分开验收。before_profile 和 holdout 仅为068对照实验。
+
+## 落地家具与点云的联合对齐（已改代码，未实测）
+Stage 2 floor_alignment_audit.status 为 geometry_consistent 时默认开启 A03 的 RAS_FLOOR_FIT，显式0关闭用于对照，旧证据须显式1。仅处理支撑其他物体的落地根节点。按同一实例去重掩膜取多视角高置信点，交替分组，拟合组按底面旋转并模拟原生贴地，水平位移不超过较短边5%。复核组比较原始位置、原生贴地和候选位置，任何视角归一化误差超过原生贴地0.005则拒绝。保留尺寸和材质，不把低精度网格强行拉伸。原生实际贴地量与预测不一致则报错。查 metrics.json.floor_fit、agent1_manifest.json 中 checks.floor_fit_review。未决只输出诊断，不签收。需核对启用前后相同点云、GLB、掩膜与支撑图下的底面接触、点云距离、子物体漂移和倾倒。
+
+## 桌柜水平面和初始碰撞
+开启 RAS_FLOOR_FIT 时，落地且支撑其他物体的桌柜优先使用网格上部面积加权平面法向对齐+Z，点云约束平移，子物体保持原观测位姿再由A03求解。level_review 需检查物理，不能仅以近底覆盖代替接触。图中 integrity.gravity_leveled_supports 非空时 view/render_case.py 默认设置 RAS_FLOOR_CLEARANCE=1，显式0关闭。该项只对custom refit导入有效，使用实际凸碰撞体检查，沿水平轴移动一组落地物体及子节点，限制在短边15%以内，失败时报错。位置差见 placement.json 的 floor_clearance。主GLB未烘焙此平移，交接需带placement。068实测为显式开关，自动传递分支未全流程重跑。
+
+## 落地家具验收口径（本次代码准备，未运行）
+- tools/ground_fix.py 对标为 floor 的 table、cabinet、desk、nightstand、dresser、sideboard 均检查，不要求有子物体。无可靠顶面不强制调平。其他类别只沿用有支撑子件时的底面拟合。不能假设所有实例都有水平顶面。
+- tools/stage5_a03.py 对 A03 导出 GLB 再拟合，图内 integrity.floor_surface_audit 保存初始角、导出角、最低 Z、拟合状态。导出角缺失、超过1°或最低点偏差超过0.0001场景单位进入 floor_fit_review。status=success 只说明关系求解，不等于验收。
+- view/render_case.py 对 floor_fit_checked 或已有扶正记录默认启用初始解穿，显式0可做对照。simulation_generation/ras_layout.py 只处理 custom refit 场景中识别到的落地根节点碰撞，不保证所有子件或视觉网格无交叠。scene_verify.py 对全部导入的落地实例记录相对于初始姿态的峰值倾角。峰值超过5°按已有 scene_review.py 判问题。tools/agent1_export.py 将 placement 路径、哈希、解穿位移与 support_motion 收进 checks。新规则待068回归，绝对角、稳定性、完整性分别验收。
+
+
+### 068 分阶段对照
+沿用 view/scenes.html 的五个标签。在同一原片、帧映射和世界系下，依次核对 SAM3 分割和实例编号、抓放前后原帧、地面修正前后点云、Stage 3 与 MobRT A03 网格叠加点云、仿真导入与落稳。候选帧不算接触真值。记录最早偏差与下游影响，不能用扶正替代支撑复核。
+mainv3.py --export_agent1 在有重力剖面输入时复用 view/render_case.py 的 gravity_profile，将基础 GLB 叠加图写入输出目录的 view/gravity/basic_profile.gif，与 floor_profile.gif、mesh_profile.gif 使用相同点云。view/refresh_view.py 从当前 run_dir 读取这些文件，显式 media_sources 优先。对照分支另在 view/cases.json 登记 floor_before、labels_start、labels_later、before_pick、after_pick、before_place、after_place、physics_compare，并在 stage_notes 标明方法、源帧与范围。仅刷新网页执行 python3 -B view/refresh_view.py。缺素材不跨跑次补图。
+
+### MobRT A03 后的落地物解穿
+mainv3.py 启用 Stage 5 并用 mobrt 时，tools/mobrt_a03.py 在分层贴合后、写位姿和 GLB 前调用 tools/refine_inter_object_placement.py 的 separate_floor_groups。复用旧 Stage 5 的 AABB 与 FCL 表面相交检测，限定一次遍历、48 次检测、25 秒软预算，单次底层调用不能抢占。只尝试小幅 XY 位移，整组子节点跟随，不改变高度、姿态或关系。需 python-fcl。未完成或未解记录到 integrity.floor_fit_review。网格相交不能证明实体穿透深度，也不能排除完全包裹。仿真碰撞体仍独立复查。以 check.json 的逐步倾角、review.json、导入前后位置及完整性共同判定。
+
+
+RAS_FLOOR_FIT=1 时，A03 分层贴合后、解穿前，用 ground_fix.seat_floor_leaves 检查没有子节点的落地物。仅在 32° 内寻找凸包质心投影落在支撑面内的邻近姿态。凸包为近似，须核对点云和动态偏转。没有候选时保留原几何并记入 floor_fit_review，不自动横放或固定。
+
+
+## 五例配准与可选 3DGS（代码已接入，等待实测）
+
+主入口 mainv3.py 在 Stage 3 原尺寸校准后、基础精修前调用 tools/rescale_meshes_by_pointcloud.py 的 refine_first_frame_registration。RAS_FIRST_FRAME_REFINE=0 关闭整段，RAS_RELATIVE_SCALE=0 只关闭新增的等比例修正。默认先做首个可靠帧的受限平移，再用同编号去重掩膜的 3–6 个观测，遇明显位移停止。至少两个轴跨度稳定且一致才尝试以底面包围盒中心为锚的统一缩放，单次限制在 0.85–1.15，禁止分轴拉伸。首帧分块留出和末个独立观测的点到最近网格顶点距离中位数都须下降超过 5%，90 分位不增，且中位数均小于原网格对角线的 6%。这些是候选筛选阈值，不能当作真实尺寸精度。证据不足或失败保持平移结果，查 stage3_registration.json 的 scale_status、scale_applied 和 scale_validation。离线复核用同模块 refine_cached_stage3，禁止二次缩放已处理的网格。Stage 5 落地扶正仍依赖已验证地面和 A03 完整入口。
+
+背景默认关闭。新场景需要时，在原 mainv3.py 视频命令前设 RAS_ROOM_3DGS=1，配合 --export_agent1 --enable_mobrt 和 RUN/ras 输出。tools/room_3dgs.py 复用 068 的 gsplat 1.5.3 训练实现，要求 CUDA、去重实例及墙地掩膜、对齐指纹、帧映射、相机和原始地图。按训练帧生成初始点，隔四帧留一帧，不使用留出帧初始化。默认 6000 步，输出 ras/view/room-3dgs 下的 checkpoints、logs 和 views。缓存独立调用 python -m tools.room_3dgs --ras-dir RAS_DIR --out NEW_DIR --iters 6000。外置视角缓存仅供相同源和相机使用，以 RAS_ROOM_VIEWS=NEW_DIR/views 和 RAS_ROOM_3DGS=1 传给现有 view/render_case.py --mode simulation。不得对成功案例强制重新仿真。无背景保持上述开关关闭。只用彩色点云设 RAS_STATIC_BACKGROUND=1。
+
+view/render_case.py 检查原片、变换和相机，simulation_generation/scene_camera.py 将预渲染的高斯颜色合成到原机位空白像素，保留实体分割区域，背景不参与物理。主管线基础版使用 13 像素前景膨胀，不含 068 实验中特定场景的掩膜补洞，不能假定达到同样精度。已有 068 四画面与高斯环绕直接用原 view/cases.json 媒体。新增实验仍需单独核验重影、覆盖、实体像素、接触和漂移。
+
+## Stage 5 实例点云约束与物理导入（代码已写，未实测）
+
+mainv3 → tools/stage5_a03.run → tools/mobrt_a03.py。沿用 Stage 3 去重实例、首个可靠锚帧和同世界系点。RAS_INSTANCE_REFIT=1 默认开启，0 供同输入对照。先按父子层级求解。只对原来贴合且明显偏离自身观测的子物体，以原世界位姿相对已落稳父物体重新播种，同层最多再解一次（300 次评估）。以观测到网格顶点的距离除以原网格对角线，监看中位数与 P90。目标中位数须改善至少 5%，其他已观测物不得退化，父子穿透抽样不增加，丢件或未观测同层物移动则回退。落地根节点仅复核，未自动修正错误关系。最终检查含解穿后的结果。缺点不算通过，审计见 anchor_sources.json、metrics.json 的 instance_fit 和 relations_scene_graph.json 的 integrity.instance_fit_review。此检查不替代 SAPIEN。
+view/render_case.py 生成新回放时，带非空 instance_fit 的 final_scene_stage5.glb 默认使用 stage5 位姿，其他沿用旧策略。显式 RAS_IMPORT_POSE=stage5 或 refit 优先。必须核对实际 import_pose、excluded.json 和 check.json，禁用旧回放替代本次结果。
+
+## 关系复判与地面检查（待实测）
+Stage5 默认新查关系。外部固定关系须 RAS_SUPPORT_RECHECK=1 才会复核，RAS_SUPPORT_REVIEW_IDS 可指定额外 ID。复判从已有采样中选首帧、最大可见掩膜与时序补充帧，依赖可靠的抓取界线；未采到的帧需上游补采。RAS_REQUIRE_FLOOR_FIT=1 要求已验证地面及应拟合支撑面记录。检查 floor_check.json、support_check.json 与 seat_audit。
+
+
+## 原 20 例按模块续跑
+
+先读 inputs_inventory20.json，核原视频 SHA、抽帧、阶段代码与参数、地面审核、实例和同源性。只使用可信本机跑次的 pkl。以下变量由执行者按已核实记录填入。OLD 是旧 ras 目录，VIDEO 是绝对原片路径，ID 是原 case_id，STEP 按下表选择。保留成功范围，先执行一例，失败不得自动改成全量重建。
+
+| 首错 | STEP | 实际执行范围 |
+|---|---|---|
+| 标签或实例分割 | masks | 可追加 --scene_json 修正类别。复用房间与相机，重新分割所有候选类别并去重 |
+| 资产生成 | 3 | 重建该场景的资产。旧 all_instances.pkl 可能已经删减实例，缺件应回 masks |
+| 基础网格位置 | register | 基础 GLB 加掩膜重新首帧配准，不生成网格，不重估全部尺寸 |
+| 支撑或穿透 | 5 | 复用基础位姿，只做 MobRT A03。人工直接父表用 --support_map 及 RAS_SUPPORT_RECHECK=0 |
+| 只缺展示或回放 | 不进 mainv3 | 沿用 view/render_case.py，核对 GLB 和碰撞体来源 |
+
+```bash
+ROLE=/mnt/data_8THDD/lza/workspace/robot_world_ws/src/agent合集/测试仿真agent
+JOB="$ROLE/test/output/2026-12-29/agent1-placement-20-01/${ID:?}/repair/${STEP:?}"
+export RAS_REQUIRE_FLOOR_FIT=1 RAS_FLOOR_FIT=1 RAS_INSTANCE_REFIT=1
+bash "$ROLE/tools/run_ras.sh" "$JOB" mainv3.py --input_video "${VIDEO:?}" --output_path "$JOB/ras" --export_agent1 --vggt_model vggt_omega --stage5_method mobrt --resume_ras "${OLD:?}" --resume_from "$STEP" --stop_after 5
+```
+
+按需要把停止点改成 2（分割后）或 3（基础 GLB 后）。停止点 5 只导出，不算物理通过。需要连续回放时将 --stop_after 5 换成 --enable_mobrt。仅缺回放不要重复跑 5。地面错误禁用旧变换，核对类别后用 --scene_json 从 Stage 2 重建。
+
+输出目录须全新。保留 resume.json 指向的源目录和软链接目标，跨机器交付需带齐引用。room.pkl 在房间审核后保存，stage2.pkl 在生成资产前保存。旧跑次缺缓存、地面审核或映射时先找同源证据。新 Agent 1 默认省略重复 RGB 与点云的 _pre_dedup_masks.pkl，确需旧版去重调试时才设置 RAS_KEEP_PRE_DEDUP=1。人工核对阶段版本，文件存在不等于通过。

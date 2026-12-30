@@ -531,8 +531,7 @@ def run_stage3_7_pick_place(output_path, all_masks=None, world_points=None,
                 vlm_items = vlm_detect_interactions(
                     _frames, frame_ratio=frame_ratio, verbose=True)
         except Exception as _e:
-            print(f"   ⚠️ [Stage 3.7] VLM 交互判断失败 ({type(_e).__name__}: "
-                  f"{_e}), 退化为纯几何判据", flush=True)
+            raise RuntimeError(f"Stage3.7 SenseNova interaction request failed: {_e}") from _e
 
     info = compute_dynamic_info(all_masks, world_points, frame_ratio)
     interactions = []
@@ -563,7 +562,7 @@ def run_stage3_7_pick_place(output_path, all_masks=None, world_points=None,
             for _it in interactions:
                 _geo_by_cat.setdefault(
                     _it['instance_name'].rsplit('_inst', 1)[0], []).append(_it)
-            _added = 0
+            _vlm_only = []
             for _vi in vlm_items:
                 _c = _map.get(_vi['object'])
                 if _c is None:
@@ -578,26 +577,25 @@ def run_stage3_7_pick_place(output_path, all_masks=None, world_points=None,
                     continue
                 _cand.sort(key=lambda kv: -len(kv[1].get('fids', [])))
                 _key = _cand[0][0]
-                _pick_rgb = int(round(_vi['pick_frame'] / max(frame_ratio, 1e-6)))
-                _place_rgb = int(round(_vi['place_frame'] / max(frame_ratio, 1e-6)))
-                interactions.append({
+                _vlm_only.append({
                     'instance_name': _key,
                     'pick_frame': _vi['pick_frame'],
                     'place_frame': _vi['place_frame'],
-                    'pick_window': [_pick_rgb, _pick_rgb],
-                    'place_window': [_place_rgb, _place_rgb],
+                    'pick_window': [_vi['pick_frame'], _vi['pick_frame']],
+                    'place_window': [_vi['place_frame'], _vi['place_frame']],
                     'confidence': 0.9,
                     'source': 'vlm',
                 })
-                _added += 1
-            if _added:
-                print(f"   [Stage 3.7] VLM 补回 {_added} 条几何漏检的交互",
+            if _vlm_only:
+                # 几何结果已转换到原片帧。VLM 直接返回原片帧，仅合并和过滤新增项。
+                _added = postprocess_interactions(
+                    _vlm_only, frame_ratio=1.0, n_frames_rgb=n_frames_rgb)
+                interactions.extend(_added)
+                interactions.sort(key=lambda it: (it['instance_name'], it['pick_frame']))
+                print(f"   [Stage 3.7] VLM 补回 {len(_added)} 条几何漏检的交互",
                       flush=True)
-            interactions = postprocess_interactions(
-                interactions, frame_ratio, n_frames_rgb)
         except Exception as _e:
-            print(f"   ⚠️ [Stage 3.7] VLM 融合失败 ({type(_e).__name__}: {_e}), "
-                  f"沿用纯几何结果", flush=True)
+            raise RuntimeError(f"Stage3.7 VLM interaction fusion failed: {_e}") from _e
 
     result = {
         'frame_ratio': frame_ratio,

@@ -211,6 +211,69 @@ def find_cloud_reuse(run_dir: Path, point_hash: str, source_hash: str,
     return None
 
 
+def gravity_profile(output, xyz, rgb, floor, glb=None, *, label="地板复核", profile_name=None):
+    """Orthographic side profiles with a fixed world origin and scale."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+    import trimesh
+    dest = Path(output) / "view/gravity"
+    dest.mkdir(exist_ok=True, parents=True)
+    xyz = np.asarray(xyz).reshape(-1, 3)
+    rgb = np.asarray(rgb).reshape(-1, 3)
+    valid = np.isfinite(xyz).all(1)
+    xyz, rgb = xyz[valid], rgb[valid]
+    floor = np.asarray(floor).reshape(-1, 3)
+    floor = floor[np.isfinite(floor).all(1)]
+    if not len(xyz):
+        raise ValueError("No finite points for gravity profile")
+    mesh = None
+    if glb:
+        scene = trimesh.load(str(glb), force="scene", process=False)
+        verts = scene.dump(concatenate=True).vertices
+        mesh = np.asarray(verts)[:, [0, 2, 1]].copy()
+        mesh[:, 1] *= -1
+        mesh = mesh[::max(1,len(mesh)//65000)]
+    path = "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
+    font = ImageFont.truetype(path, 18)
+    latin = ImageFont.truetype("DejaVuSans.ttf", 15)
+    extent = max(float(np.percentile(np.linalg.norm(xyz[:, :2],axis=1),99.5)),.001)
+    height = max(float(np.percentile(xyz[:,2],99.5)),.001)
+    scale = min(480/extent, 360/height)
+    frames = []
+    for theta in np.arange(24)*np.pi/12:
+        def pixels(p):
+            x = p[:,0]*np.cos(theta)+p[:,1]*np.sin(theta)
+            return np.rint(540+x*scale).astype(int),np.rint(445-p[:,2]*scale).astype(int)
+        canvas = np.full((530,1080,3), [14,24,39],dtype=np.uint8)
+        def draw_points(p, color):
+            x,y=pixels(p)
+            ok=(x>8)&(x<1071)&(y>61)&(y<490)
+            canvas[y[ok],x[ok]]=color[ok] if isinstance(color,np.ndarray) else color
+        draw_points(xyz,np.clip(rgb*.84+26,0,255).astype(np.uint8))
+        draw_points(floor,[40,237,211])
+        if mesh is not None:
+            draw_points(mesh,[255,156,65])
+        im=Image.fromarray(canvas)
+        pen=ImageDraw.Draw(im)
+        pen.text((24,15),label,font=font,fill="white")
+        pen.text((548,15),"青色  地板点",font=font,fill="#28edd3")
+        if glb:
+            pen.text((736,15),"橙色  实体网格顶点",font=font,fill="#ff9c41")
+        for i in range(8,1060,22):
+            pen.line((i,445,i+12,445),fill="#ffdf57",width=1)
+        pen.line((540,445,540,90),fill="#ffdf57",width=2)
+        pen.polygon([(534,96),(546,96),(540,81)],fill="#ffdf57")
+        pen.ellipse((535,440,545,450),fill="#ffdf57")
+        pen.text((551,84),"+Z",font=latin,fill="#ffdf57")
+        pen.text((550,453),"Z = 0",font=latin,fill="#ffdf57")
+        pen.text((24,497),"正交侧视    黄色虚线为地面基准    原点固定    等比例旋转",font=font,fill="#c5d4e7")
+        pen.text((945,498),f"{np.degrees(theta):03.0f} deg",font=latin,fill="white")
+        frames.append(im)
+    target=dest/(profile_name or ("mesh_profile.gif" if glb else "floor_profile.gif"))
+    frames[0].save(target,save_all=True,append_images=frames[1:],duration=260,loop=0)
+    return target
+
+
 def render_cloud(case_id: str, run_dir: Path, video: Path, source_hash: str, pointcloud: Path,
                  point_hash: str, registry: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
     side_source = point_source_sha(pointcloud)
@@ -664,6 +727,14 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
     sim_input = run_dir / "view/.cache/simulation_input"
     sim_input.mkdir(parents=True, exist_ok=True)
     matched_views = link_source_camera(run_dir, sim_input)
+    if os.getenv("RAS_STATIC_BACKGROUND") == "1" and os.getenv("RAS_ROOM_3DGS") != "1":
+        bg = run_dir / "view/static_background.npz"
+        if bg.is_file():
+            import numpy as np
+            with np.load(bg, allow_pickle=False) as data:
+                if str(data["alignment_sha256"]) != sha256(run_dir / "coordinate_alignment.json"):
+                    raise ValueError("Static background belongs to a different alignment")
+            link_media(bg, sim_input / bg.name)
     print(f"Matched RAS camera frames: {matched_views}", flush=True)
     for source, target in ((glb, sim_input / glb.name),
                             (Path(audit["relationship_graph"]), sim_input / "relations_scene_graph.json")):
@@ -674,10 +745,30 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
             target.symlink_to(source.resolve())
     sandbox = isolated_mobrt_root(run_dir)
     env = os.environ.copy()
-    policy = os.environ.get("RAS_IMPORT_POSE", "refit")
+    # New A03 layouts have already been solved against their instance clouds.
+    graph = read_json(Path(audit["relationship_graph"])) or {}
+    anchored = (glb.name == "final_scene_stage5.glb" and
+                bool((graph.get("integrity") or {}).get("instance_fit")))
+    policy = os.environ.get("RAS_IMPORT_POSE", "stage5" if anchored else "refit")
     if policy not in ("stage5", "refit"):
         raise ValueError("RAS_IMPORT_POSE must be stage5 or refit")
     env["RAS_IMPORT_POSE"] = policy
+    if env.get("RAS_ROOM_3DGS") == "1":
+        views = (Path(env["RAS_ROOM_VIEWS"]) if env.get("RAS_ROOM_VIEWS")
+                 else run_dir / "view/room-3dgs/views").resolve()
+        gs = read_json(views / "manifest.json")
+        if not gs or gs["source_sha256"] != source_hash or gs["alignment_sha256"] != sha256(run_dir/"coordinate_alignment.json"):
+            raise ValueError("3DGS source or alignment mismatch")
+        if gs["intrinsic_sha256"] != sha256(run_dir/"intrinsic.txt") or len(gs["camera_sha256"]) != matched_views:
+            raise ValueError("3DGS calibration mismatch")
+        for fid, digest in gs["camera_sha256"].items():
+            if sha256(run_dir/"extrinsics"/(fid+".txt")) != digest or not (views/(fid+".png")).is_file():
+                raise ValueError("3DGS view mismatch: "+fid)
+        env["RAS_ROOM_VIEWS"] = str(views)
+    graph_meta = read_json(sim_input / "relations_scene_graph.json") or {}
+    integrity = graph_meta.get("integrity") or {}
+    if integrity.get("floor_fit_checked") or integrity.get("gravity_leveled_supports"):
+        env.setdefault("RAS_FLOOR_CLEARANCE", "1")
     env["MOBRT_ROOT"] = str(sandbox)
     env["SCENE_PYTHON"] = str(settings["python"])
     tmp = run_dir / "tmp"
@@ -696,12 +787,71 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
     logs.mkdir(parents=True, exist_ok=True)
     log_path = logs / f"simulation_{safe_id(case_id)}.log"
     start = time.time()
-    with log_path.open("w", encoding="utf-8") as log:
-        process = subprocess.run(command, cwd=str(SRC), env=env, stdout=log, stderr=subprocess.STDOUT)
-    candidates = sorted((sandbox / ".scratch/scene_checks").glob("video-*"),
-                        key=lambda path: path.stat().st_mtime, reverse=True)
-    output = next((path for path in candidates if (path / "check.json").is_file()),
-                  candidates[0] if candidates else None)
+    checks_root = sandbox / ".scratch/scene_checks"
+    def attempt(settings_env, logfile):
+        prior = set(checks_root.glob("video-*"))
+        with logfile.open("w", encoding="utf-8") as log:
+            proc = subprocess.run(command, cwd=str(SRC), env=settings_env, stdout=log,
+                                  stderr=subprocess.STDOUT)
+        # The runner prints its mktemp directory first. Never adopt a concurrent run.
+        with logfile.open(encoding="utf-8", errors="replace") as log:
+            for line in log:
+                path = Path(line.strip())
+                if path.name.startswith("video-") and path.parent == checks_root and path not in prior:
+                    if path.is_dir():
+                        return proc, path
+        created = set(checks_root.glob("video-*")) - prior
+        return proc, next(iter(created)) if len(created) == 1 else None
+
+    process, output = attempt(env, log_path)
+    recovery = None
+    if (output is not None and env.get("RAS_PHYSICS_RETRY") == "1" and policy == "refit"
+            and env.get("RAS_REFIT_POLICY", "auto") == "auto"):
+        first = read_json(output / "check.json") or {}
+        rows = first.get("objects") or {}
+        failed = [name for name, row in rows.items() if row.get("contact_frames", 120) < 120
+                  or row.get("drift_m", 0) >= .001 or row.get("min_z", 0) < -.002]
+        tipped = [name for name, row in (first.get("support_motion") or {}).items()
+                  if row.get("peak_tilt_deg", 0) > 5.]
+        if first.get("passed") is False and failed:
+            recovery = {"baseline": str(output), "baseline_log": str(log_path),
+                        "failed_objects": failed, "tipped_supports": tipped,
+                        "baseline_exit_code": process.returncode, "selected": "baseline"}
+            parents = {n: r.get("parent") for n, r in rows.items()}
+            graph = read_json(sim_input / "relations_scene_graph.json") or {}
+            expected = {node.get("instance") for node in graph.get("scene_graph_objects", [])
+                        if isinstance(node, dict)}
+            if expected != set(rows):
+                recovery.update(reason="review_missing_or_unexpected_instances",
+                                missing=sorted(expected - set(rows), key=str),
+                                unexpected=sorted(set(rows) - expected))
+            elif first.get("fixed_supports") or any(p not in rows and p != "floor" for p in parents.values()):
+                recovery["reason"] = "review_fixed_or_unresolved_support"
+            elif (output / "refit_retry.json").exists():
+                recovery["reason"] = "observed_first_already_used"
+            elif not any(parents[n] != "floor" for n in failed):
+                recovery["reason"] = "review_floor_geometry"
+            else:
+                retry_log = log_path.with_suffix(".observed_first.log")
+                proc2, out2 = attempt(dict(env, RAS_REFIT_POLICY="observed_first"), retry_log)
+                second = (read_json(out2 / "check.json") or {}) if out2 else {}
+                review2 = (read_json(out2 / "review.json") or {}) if out2 else {}
+                same = parents == {n: r.get("parent") for n, r in (second.get("objects") or {}).items()}
+                recovery.update(policy="observed_first", retry_log=str(retry_log),
+                                retry_output=str(out2) if out2 else None, retry_exit_code=proc2.returncode,
+                                same_objects_and_parents=same, retry_physics=second.get("passed"),
+                                retry_source_review=review2.get("automatic_checks_passed"))
+                if (same and proc2.returncode == 0 and second.get("passed") is True
+                        and review2.get("automatic_checks_passed") is True and not second.get("fixed_supports")
+                        and out2 and (out2 / "comparison.mp4").is_file()
+                        and not any(r.get("peak_tilt_deg", 0) > 5.
+                                    for r in (second.get("support_motion") or {}).values())):
+                    process, output, log_path = proc2, out2, retry_log
+                    recovery["selected"] = "observed_first"
+                else:
+                    recovery["reason"] = "review_support_geometry" if tipped else "review_placement_and_collision"
+            (Path(recovery["baseline"]) / "physics_recovery.json").write_text(
+                json.dumps(recovery, indent=2), encoding="utf-8")
     if output is None:
         return None, None, {
             "status": "failed", "reason": "original MobRT runner produced no scene-check directory",
@@ -718,6 +868,7 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
     return (mp4.resolve() if mp4.is_file() else None, gif.resolve() if gif else None, {
         "status": "rendered" if check and mp4.is_file() else "failed",
         "command": command, "import_pose": policy, "exit_code": process.returncode, "log": str(log_path),
+        "physics_recovery": recovery,
         "output_dir": str(output.resolve()), "elapsed_seconds": round(time.time() - start, 3),
         "source_video_sha256": source_hash, "source_frame_count": video_probe["frame_count"],
         "accepted_source_frame_count": (acceptance.get("source") or {}).get("total_frames") if acceptance else None,

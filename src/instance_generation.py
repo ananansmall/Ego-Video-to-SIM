@@ -77,6 +77,7 @@ def _scale_gate_instance(category, inst_idx, instance_result, mask,
                   f"保留 SAM3D mesh", flush=True)
             return instance_result, entry
         replacement = build_static_instance(tm, category, inst_idx)
+        replacement["sam3d_candidate"] = instance_result
         replacement["mesh_source"] = "pointcloud_scale_gate"  # 区分于常规静态路径
         replacement["scale_gate"] = entry                     # 标记随实例走, 供父进程落盘
         entry["action"] = "replaced_with_pointcloud"
@@ -215,6 +216,33 @@ def generate_3d_asset(image, mask, pointmap, extrinsic, inference):
     }
 
 
+def _load_pointmap_inference(inference_cls, config_file, compile_model):
+    """Use the supplied VGGT pointmap. SAM3D compile warmup still needs MoGe."""
+    if compile_model:
+        return inference_cls(config_file=config_file, compile=True)
+
+    from omegaconf import OmegaConf
+    from tempfile import NamedTemporaryFile
+
+    config = OmegaConf.load(config_file)
+    if (config.get("_target_") != "sam3d_objects.pipeline.inference_pipeline_pointmap.InferencePipelinePointMap"
+            or OmegaConf.select(config, "depth_model._target_") != "sam3d_objects.pipeline.depth_models.moge.MoGe"):
+        return inference_cls(config_file=config_file, compile=False)
+
+    # The upstream loader resolves these paths relative to its YAML. Keep its
+    # normal safety checks and leave the shared checkpoint directory untouched.
+    config.depth_model = None
+    base = Path(config_file).absolute().parent
+    for key in config:
+        if key.endswith(("_config_path", "_ckpt_path")) and config[key]:
+            config[key] = str(base / config[key])
+    with NamedTemporaryFile("w", suffix=".yaml", encoding="utf-8") as tmp:
+        OmegaConf.save(config, tmp)
+        tmp.flush()
+        print(f"[SAM3D pid={os.getpid()}] using supplied pointmap, skipping MoGe", flush=True)
+        return inference_cls(config_file=tmp.name, compile=False)
+
+
 def _generate_3d_asset_worker(queue, image, mask, pointmap, extrinsic, config_file, compile_model):
     try:
         repo_root = Path(__file__).resolve().parents[1]
@@ -231,7 +259,7 @@ def _generate_3d_asset_worker(queue, image, mask, pointmap, extrinsic, config_fi
         spec.loader.exec_module(module)
         Inference = module.Inference
 
-        inference = Inference(config_file=config_file, compile=compile_model)
+        inference = _load_pointmap_inference(Inference, config_file, compile_model)
         result = generate_3d_asset(image, mask, pointmap, extrinsic, inference)
         queue.put((True, result))
     except Exception:
@@ -269,7 +297,7 @@ def _generate_all_instances_worker(queue, jobs, config_file, compile_model, work
         _t_import = time.perf_counter() - _t0
 
         _t0 = time.perf_counter()
-        inference = Inference(config_file=config_file, compile=compile_model)
+        inference = _load_pointmap_inference(Inference, config_file, compile_model)
         _t_load = time.perf_counter() - _t0
         print(f"[SAM3D subprocess w{worker_id}] module import {_t_import:.1f}s, "
               f"model load {_t_load:.1f}s, {len(jobs)} instance(s)", flush=True)

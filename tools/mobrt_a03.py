@@ -83,6 +83,63 @@ def save_glb(objs,path):
  for uid,obj in objs.items():
   m=obj.resource.mesh.copy();m.apply_transform(mat_pose(obj.pose));s.add_geometry(m,node_name=uid)
  s.apply_transform(A);s.export(str(path))
+def anchor_error(mesh, points):
+ from scipy.spatial import cKDTree
+ verts=np.asarray(mesh.vertices)
+ tree=cKDTree(verts[::max(1,len(verts)//30000)])
+ return np.quantile(tree.query(points)[0],[.5,.9])
+
+def retry_layer(layout,children,fixed,sdfs,edges,relative,initial,anchors,original):
+ # Re-seed in the settled parent's frame. Reuse MobRT contact and collision solving.
+ from copy import deepcopy
+ baseline={u:deepcopy(o.pose) for u,o in children.items()}
+ audit={}
+ retry=dict(relative)
+ for uid,p in edges.items():
+  if uid not in anchors:continue
+  span=float(np.linalg.norm(initial[uid].extents))
+  if span<1e-8:continue
+  before=anchor_error(initial[uid],anchors[uid])/span
+  after=anchor_error(world_mesh(children[uid]),anchors[uid])/span
+  audit[uid]=dict(stage3=before.tolist(),native=after.tolist(),status="native")
+  if before[0]<.08 and after[0]>before[0]+max(.01,.1*before[0]):
+   retry[uid]=fixed[p].pose.inv()*original[uid]
+   audit[uid]["status"]="retry"
+ targets=[u for u,row in audit.items() if row["status"]=="retry"]
+ if not targets:return audit
+ def penetration(uid):
+  p=edges[uid]
+  verts=np.asarray(world_mesh(children[uid]).vertices)
+  pts=verts[::max(1,len(verts)//4096)]
+  sd=sdfs[p].signed_distance((pts-fixed[p].pose.position) @ mat_pose(fixed[p].pose)[:3,:3])
+  return np.array([np.mean(sd<-.005),max(0.,-float(np.min(sd)))])
+ old={u:penetration(u) for u in edges}
+ accept=False
+ try:
+  trial=dict(children)
+  layout._settle_manipulands(trial,fixed,dict(sdfs),dict(edges),retry,
+      optimize_steps=300,anchor_weight=0.2,penetration_weight=100.0)
+  ok=set(trial)==set(edges)
+  for u in edges:
+   if not ok:break
+   if np.any(penetration(u)>old[u]+1e-6):ok=False
+   if u not in audit:
+    if not np.allclose(mat_pose(children[u].pose),mat_pose(baseline[u]),atol=1e-5,rtol=0):ok=False
+    continue
+   dist=anchor_error(world_mesh(children[u]),anchors[u])/np.linalg.norm(initial[u].extents)
+   audit[u]["candidate"]=dist.tolist()
+   prev=np.asarray(audit[u]["native"])
+   if not np.isfinite(dist).all() or np.any(dist>prev+1e-6):ok=False
+   if u in targets and dist[0]>=.95*prev[0]:ok=False
+  accept=ok
+ except RuntimeError as exc:
+  for u in targets:audit[u]["retry_error"]=str(exc)
+ finally:
+  if not accept:
+   for u,pose in baseline.items():children[u].pose=pose
+ for u in targets:audit[u]["status"]="accepted" if accept else "reverted"
+ return audit
+
 def main():
  if not INPUT.is_file(): raise FileNotFoundError(INPUT)
  np.random.seed(42);torch.manual_seed(42);t0=time.perf_counter()
@@ -127,6 +184,13 @@ def main():
        resource=MemoryResource(local),pose=Pose(c,np.array([1.,0.,0.,0.])),scale=1.0)
   initial[uid]=world_mesh(objs[uid])
   input_node_transforms[uid]=trans.tolist()
+ from copy import deepcopy
+ original={uid:deepcopy(obj.pose) for uid,obj in objs.items()}
+ anchors={}
+ checks={}
+ if os.getenv("RAS_INSTANCE_REFIT","1")=="1" and (OUT/"instance_anchors.npz").is_file():
+  with np.load(OUT/"instance_anchors.npz",allow_pickle=False) as data:
+   anchors={k:data[k] for k in data.files if k in objs}
  initial_bounds={u:bounds(m) for u,m in initial.items()}
  layout=LayoutReconstructor(DictConfig({"max_workers":1,"pitch_m":0.008,"seed":42}),vlm=None)
  floor_ids=[i for i in node_names if rels[i]['parent']=='floor']
@@ -134,10 +198,31 @@ def main():
  # MobRT requires the observed relative poses before moving any support.
  parent_relative={u:objs[p].pose.inv()*objs[u].pose for u,p in parents.items()}
  floor_snap={}
+ fit={}
+ if os.getenv("RAS_FLOOR_FIT")=="1" and (OUT/"support_integrity.json").is_file():
+  fit=json.loads((OUT/"support_integrity.json").read_text()).get("floor_fit",{})
  for uid in floor_ids:
+  if fit.get(uid,{}).get("status") in ("candidate","level_review"):
+   import transforms3d as t3d
+   rot=np.asarray(fit[uid]["rotation"])
+   if not np.allclose(rot.T@rot,np.eye(3)) or np.linalg.det(rot)<0:
+    raise ValueError("Invalid floor rotation")
+   pos=objs[uid].pose.position.copy()
+   xy=np.asarray(fit[uid].get("offset_xy",[0.,0.]),dtype=float)
+   if xy.shape!=(2,) or not np.isfinite(xy).all():
+    raise ValueError("Invalid floor XY correction")
+   pos[:2]+=xy
+   objs[uid].pose=Pose(pos,t3d.quaternions.mat2quat(rot))
   delta=layout._snap_to_surface(world_mesh(objs[uid]),np.zeros(3),np.array([0.,0.,1.]))
+  expected_z=fit.get(uid,{}).get("predicted_snap_z")
+  if expected_z is not None and not np.isclose(delta[2],expected_z,atol=1e-5):
+   raise ValueError(f"Scored pose and native floor snap disagree for {uid}")
   objs[uid].pose.position+=delta
   floor_snap[uid]=np.asarray(delta).tolist()
+ # Do not transfer an erroneous support tilt to objects observed upright.
+ for child,parent in parents.items():
+  if fit.get(parent,{}).get("method")=="level_top":
+   parent_relative[child]=objs[parent].pose.inv()*objs[child].pose
  supporters={u:objs[u] for u in set(parents.values())}
 
 
@@ -174,10 +259,35 @@ def main():
   dropped=set(edges)-set(children)
   if dropped:
    raise RuntimeError(f"MobRT found no support surface for {sorted(dropped)}")
+  if anchors:
+   checks.update(retry_layer(layout,children,fixed,sdfs,edges,
+       {u:parent_relative[u] for u in edges},initial,anchors,original))
  solve_elapsed=time.perf_counter()-solve_start
  out_world={u:world_mesh(o) for u,o in objs.items()}
+ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+ from tools.refine_inter_object_placement import separate_floor_groups
+ seat_audit={}
+ if os.getenv("RAS_FLOOR_FIT")=="1":
+  from tools.ground_fix import seat_floor_leaves
+  import transforms3d as t3d
+  corrections,seat_audit=seat_floor_leaves(out_world,mapping)
+  for name,transform in corrections.items():
+   pose=transform@mat_pose(objs[name].pose)
+   objs[name].pose=Pose(pose[:3,3].copy(),t3d.quaternions.mat2quat(pose[:3,:3]))
+ shifts,clearance=separate_floor_groups(out_world,mapping)
+ for name,delta in shifts.items():
+  objs[name].pose.position+=delta
  metrics={}
  for uid,m in out_world.items():
+  if uid in anchors:
+   span=max(float(np.linalg.norm(initial[uid].extents)),1e-9)
+   start=anchor_error(initial[uid],anchors[uid])/span
+   end=anchor_error(m,anchors[uid])/span
+   checks.setdefault(uid,{"status":"audit_only"}).update(
+     stage3=start.tolist(),final=end.tolist(),
+     review=bool(end[0]>start[0]+max(.01,.1*start[0]) or end[0]>.08))
+  else:
+   checks[uid]={"status":"no_instance_points"}
   parent=parents.get(uid)
   if parent:
    pb=out_world[parent].bounds
@@ -185,7 +295,7 @@ def main():
         "displacement":float(np.linalg.norm(np.asarray(bounds(m)["center"])-np.asarray(initial_bounds[uid]["center"]))),
         "support_gap_aabb":float(m.bounds[0,2]-pb[1,2]),**coverage(m.bounds,pb)}
    sample=np.asarray(m.vertices)[::max(1,len(m.vertices)//10000)]
-   sdf=sdfs[parent].signed_distance(sample-objs[parent].pose.position)
+   sdf=sdfs[parent].signed_distance((sample-objs[parent].pose.position) @ mat_pose(objs[parent].pose)[:3,:3])
    row.update({"collision_sdf_sample_count":int(len(sdf)),"collision_sdf_inside_ratio":float(np.mean(sdf < -0.005)),
                "collision_sdf_max_penetration":float(max(0.,-float(np.min(sdf))))})
   else:
@@ -209,9 +319,9 @@ def main():
   "input_glb":str(INPUT),"input_sha256":sha(INPUT),"input_nodes":node_names,"input_node_transforms_world":input_node_transforms,
   "input_yup_to_zup_applied_once":Ainv.tolist(),"output_glb":str(path),"output_sha256":sha(path),
   "output_node_count":len(objs),"relation_graph":rels,"solver_config":{"pitch":0.008,"max_evaluations":1000,"anchor_weight":0.2,"penetration_weight":100.0,"seed":42},
-  "floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
+  "seat_audit":seat_audit,"floor_clearance":clearance,"floor_fit":fit,"floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
   "solve_seconds":solve_elapsed,"total_elapsed_seconds":time.perf_counter()-t0,
-  "objects":metrics,"transforms_before_after_path":str(OUT/"transforms_before_after.json"),
+  "instance_fit":checks,"objects":metrics,"transforms_before_after_path":str(OUT/"transforms_before_after.json"),
   "source":[sha(args.relation_map)],
   "relation_map":str(args.relation_map),
   "units":"same numeric RAS/MobRT scene coordinates as the Stage3 basic GLB; no new global transform"}
