@@ -702,6 +702,103 @@ def link_source_camera(run_dir: Path, sim_input: Path) -> int:
     return len(ids) if (run_dir / "intrinsic.txt").is_file() else 0
 
 
+def stage_trace(ras, output):
+    """Offline synchronized Z-up previews of verified GLB states, no new solver."""
+    import trimesh
+    import numpy as np
+    ras,output=Path(ras),Path(output)
+    sim=output/"stage_snapshots"
+    meta=read_json(sim/"snapshots.json")
+    check=read_json(output/"check.json")
+    if sha256(ras/"final_scene_stage5.glb")!=meta["stage5_sha256"] or sha256(output/"check.json")!=meta["check_sha256"]:
+        raise ValueError("Trace provenance mismatch")
+    files=[ras/"final_scene_basic.glb",ras/"final_scene_stage5.glb",sim/"stage6_import.glb",sim/"stage6_settled.glb"]
+    records={}
+    for i,path in enumerate(files):
+        if i>1 and meta["files"][path.name]!=sha256(path):
+            raise ValueError("Trace GLB changed")
+        sc=trimesh.load(path,force="scene",process=False)
+        for name in sorted(sc.graph.nodes_geometry):
+            if name=="grid_z0":continue
+            tf,key=sc.graph.get(name)
+            mesh=sc.geometry[key]
+            pts=trimesh.transform_points(np.asarray(mesh.vertices),tf)[:,[0,2,1]].copy()
+            pts[:,1]*=-1
+            box=np.asarray([pts.min(0),pts.max(0)])
+            rec=records.setdefault(name,dict(states=[None]*4))
+            idx=np.linspace(0,len(pts)-1,min(len(pts),2600),dtype=int)
+            rec["states"][i]=dict(box=box.round(5).tolist(),p=np.rint(pts[idx]*10000).astype(int).ravel().tolist())
+        del sc
+    graph=read_json(ras/"relations_scene_graph.json")
+    support=(read_json(output/"visual_support.json") or {}).get("objects",{})
+    for row in graph["scene_graph_objects"]:
+        name=row["instance"]
+        rec=records.setdefault(name,dict(states=[None]*4))
+        rec.update(parent=row["parent"],frames=check["objects"].get(name,{}).get("contact_frames"),
+                   tilt=check.get("support_motion",{}).get(name,{}).get("peak_tilt_deg"),
+                   coverage=support.get(name,{}).get("coverage"))
+    trace=dict(nodes=records,passed=check["passed"],sha=meta["stage5_sha256"],paths=[str(p) for p in files])
+    write_json(sim/"stage_trace.json",trace)
+    return sim/"stage_trace.json"
+
+
+def export_physics_stages(output, glb, expected_hash):
+    """GLB snapshots from the exact visual resources loaded by SAPIEN."""
+    import numpy as np
+    import trimesh
+    import yaml
+    from scipy.spatial.transform import Rotation
+    output, glb = Path(output).resolve(), Path(glb).resolve()
+    src = read_json(output/"input.json")
+    if sha256(Path(src["directory"])/src["mesh"]) != expected_hash or sha256(glb)!=expected_hash:
+        raise ValueError("Simulation input hash mismatch")
+    cfg = yaml.safe_load((output/"instance/scene/scene_cfg.yaml").read_text())
+    poses = read_json(output/"check.json")["objects"]
+    placement = read_json(output/"placement.json")
+    ids = [o["name"] for o in cfg["objects"]]
+    if not ids or len(set(ids))!=len(ids) or set(ids)!=set(poses) or set(ids)!=set(placement):
+        raise ValueError("Sim actor IDs differ")
+    dest = output/"stage_snapshots"
+    dest.mkdir(exist_ok=True)
+    manifest = dict(stage5_sha256=expected_hash, actors=ids, files={},
+                    check_sha256=sha256(output/"check.json"),config_sha256=sha256(output/"instance/scene/scene_cfg.yaml"))
+    existing = read_json(dest/"snapshots.json")
+    if existing:
+        if any(existing.get(k)!=v for k,v in manifest.items() if k!="files"):
+            raise ValueError("Snapshot source changed")
+        if len(existing["files"])!=2 or any(sha256(dest/k)!=v for k,v in existing["files"].items()):
+            raise ValueError("Incomplete snapshots")
+        return str(dest)
+    y_up = trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0])
+    for stage in ("import","settled"):
+        scene=trimesh.Scene()
+        for obj in cfg["objects"]:
+            name=obj["name"]
+            mesh = trimesh.load(output.parents[2]/obj["resource"]["files"]["visual_mesh"],force="mesh",process=False)
+            tf=np.eye(4)
+            if stage=="import":
+                if np.any(obj["default_orientation"]):
+                    raise ValueError("Nonzero import angles require builder rotation convention")
+                tf[:3,3]=obj["default_position"]
+            else:
+                tf[:3,3]=poses[name]["pos"]
+                tf[:3,:3]=Rotation.from_quat(np.asarray(poses[name]["quat"])[[1,2,3,0]]).as_matrix()
+            tf[:3,:3]*=np.asarray(obj["scale"])
+            if not np.isfinite(tf).all():
+                raise ValueError("Invalid pose")
+            scene.add_geometry(mesh, node_name=name, geom_name=name, transform=y_up@tf)
+        path=dest/("stage6_"+stage+".glb")
+        scene.export(str(path))
+        del scene
+        check=trimesh.load(path,force="scene",process=False)
+        if set(check.graph.nodes_geometry)!=set(ids):
+            raise ValueError("GLB readback IDs differ")
+        del check
+        manifest["files"][path.name]=sha256(path)
+    write_json(dest/"snapshots.json",manifest)
+    return str(dest)
+
+
 def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: dict[str, Any],
                    glb: Path, glb_hash: str, audit: dict[str, Any],
                    acceptance: dict[str, Any] | None, simulation_dir: Path | None,
@@ -862,13 +959,26 @@ def run_simulation(run_dir: Path, video: Path, source_hash: str, video_probe: di
         }
     check = read_json(output / "check.json")
     review = read_json(output / "review.json")
+    snapshots = None
+    if check and policy=="stage5" and os.getenv("RAS_EXPORT_SIM_GLB","1")=="1":
+        try:
+            snapshots = export_physics_stages(output, glb, glb_hash)
+            ras = Path(glb).resolve().parent
+            if (ras / "final_scene_basic.glb").is_file() and (ras / "relations_scene_graph.json").is_file():
+                try:
+                    stage_trace(ras, output)
+                except Exception as exc:
+                    print("Stage trace unavailable:", exc, flush=True)
+        except Exception as exc:
+            snapshots = {"error": str(exc)}
+            print("Simulation snapshot export failed:",exc,flush=True)
     mp4 = output / "comparison.mp4"
     gif = next((output / name for name in ("simulator.gif", "preview.gif", "comparison.gif")
                 if (output / name).is_file()), None)
     return (mp4.resolve() if mp4.is_file() else None, gif.resolve() if gif else None, {
         "status": "rendered" if check and mp4.is_file() else "failed",
         "command": command, "import_pose": policy, "exit_code": process.returncode, "log": str(log_path),
-        "physics_recovery": recovery,
+        "physics_recovery": recovery, "simulation_snapshots": snapshots,
         "output_dir": str(output.resolve()), "elapsed_seconds": round(time.time() - start, 3),
         "source_video_sha256": source_hash, "source_frame_count": video_probe["frame_count"],
         "accepted_source_frame_count": (acceptance.get("source") or {}).get("total_frames") if acceptance else None,

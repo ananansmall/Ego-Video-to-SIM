@@ -112,6 +112,16 @@ def refresh(bundle=None):
         entry['stage2_methods'] = methods
         if acceptance:
             entry['original_acceptance'] = json.loads(acceptance.read_text())
+        if case.get("trace_source"):
+            trace_path=Path(case["trace_source"])
+            trace=json.loads(trace_path.read_text())
+            trace.pop("paths",None)
+            run_base=trace_path.parent.parent
+            trace.update(label=case["trace_label"],
+                         video=publish(run_base/"comparison.mp4",key+"_trace_"+trace["sha"][:8]+".mp4"),
+                         profile=publish(Path(case["trace_profile"]),key+"_trace_"+trace["sha"][:8]+".gif"))
+            entry["stage_trace"]=trace
+            media.update(trace_video=trace["video"],trace_profile=trace["profile"])
         manifest[key] = entry
     comparison = DAY/'stage5-mobrt-relations-ab'
     ab = publish(comparison/'renders/solid_ras_vs_mobrt.gif', 'stage5_ab.gif')

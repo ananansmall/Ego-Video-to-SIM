@@ -123,6 +123,68 @@ function stageEvidence(c,tab){
  const intro=note?'<div class="note" style="border-left:3px solid #08766b;line-height:1.75">'+a1bE(note)+'</div>':'';
  return intro+replay+'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:14px;margin:12px 0">'+rows.map(([id,title])=>a1bFigure(id,title,false,c)).join('')+'</div>';
 }
+function drawStageTrace(c,tab){
+ const root=document.getElementById("stageTrace"),data=c.stage_trace;
+ if(!root||!data)return;
+ const nodes=data.nodes,ids=Object.keys(nodes),name=k=>({cap:"瓶盖",bed:"花布台面",bottle:"瓶子",bowl:"碗",table:"白桌",cabinet:"柜体",radiator:"暖气片",pillow:"枕头",drawer:"抽屉",cup:"杯子",dustpan:"簸箕"}[k.split("_")[0]]||"实体")+" · "+k;
+ const count=i=>ids.filter(k=>nodes[k].states[i]).length;
+ const title=["Stage 3 · 初始配准","Stage 5 · 关系调整","Stage 6 · 仿真导入","Stage 6 · 仿真末帧"];
+ const control=root.querySelector("select"),cards=root.querySelector(".st-cards");
+ let angle=-.36,tilt=.28,zoom=1;
+ for(const k of ids)control.add(new Option(name(k)+(nodes[k].states[2]?"":"（未导入）"),k));
+ control.value=nodes[tab==="t5"?"bowl_1":"cap_0"]?(tab==="t5"?"bowl_1":"cap_0"):ids[0];
+ function draw(){
+  const key=control.value,rec=nodes[key],parent=rec.parent,related=nodes[parent];
+  const center=s=>s.box[0].map((x,i)=>(x+s.box[1][i])/2);
+  const range=[...rec.states,...(related?related.states:[])].filter(Boolean);
+  const lo=[0,1,2].map(i=>Math.min(...range.map(s=>s.box[0][i]))), hi=[0,1,2].map(i=>Math.max(...range.map(s=>s.box[1][i])));
+  lo[2]=Math.min(0,lo[2]);
+  const mid=lo.map((x,i)=>(x+hi[i])/2),scale=365*zoom/Math.max(.01,...hi.map((x,i)=>x-lo[i]));
+  const project=([x,y,z])=>{x-=mid[0];y-=mid[1];z-=mid[2];return [310+scale*(x*Math.cos(angle)-y*Math.sin(angle)),250-scale*(z*Math.cos(tilt)+(x*Math.sin(angle)+y*Math.cos(angle))*Math.sin(tilt))]};
+  cards.replaceChildren();
+  for(let i=0;i<4;i++){
+   const st=rec.states[i],base=related?.states[i],el=document.createElement("article"),cv=document.createElement("canvas");
+   cv.width=620;cv.height=500;
+   const caption=document.createElement("strong");caption.textContent=title[i]+"　"+count(i)+" 件";el.append(caption,cv);
+   const ctx=cv.getContext("2d");
+   function line(a,b,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...project(a));ctx.lineTo(...project(b));ctx.stroke()}
+   const width=400/scale;
+   for(let j=-5;j<=5;j++){
+    line([mid[0]-width,mid[1]+j*width/5,0],[mid[0]+width,mid[1]+j*width/5,0],"#274357");
+    line([mid[0]+j*width/5,mid[1]-width,0],[mid[0]+j*width/5,mid[1]+width,0],"#274357")
+   }
+   function points(s,color,w){if(!s)return;ctx.fillStyle=color;for(let a=0;a<s.p.length;a+=3){const [x,y]=project([s.p[a]/10000,s.p[a+1]/10000,s.p[a+2]/10000]);ctx.fillRect(x,y,w,w)}}
+   if(root.querySelector("input").checked)for(const k of ids)if(k!==key&&k!==parent)points(nodes[k].states[i],"#69839743",2);
+   points(base,"#55d6cf",3);points(st,"#ffac56",4);
+   const label=document.createElement("div");
+   if(st){
+    let pos=center(st);ctx.setLineDash([8,7]);line(pos,[pos[0],pos[1],0],"#fff");ctx.setLineDash([]);
+    ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(...project(pos),6,0,7);ctx.fill();
+    const prev=rec.states[i-1],delta=prev?Math.hypot(...pos.map((x,j)=>x-center(prev)[j])):0;
+    label.textContent="中心高 "+pos[2].toFixed(3)+(prev?"　位移 "+delta.toFixed(3):"　起点");
+   }else{ctx.fillStyle="#debfff";ctx.font="26px sans-serif";ctx.textAlign="center";ctx.fillText("该阶段无此实例",310,250);label.textContent="未导入，不能计为通过"}
+   el.append(label);cards.append(el);
+  }
+  const stat=root.querySelector(".st-stat");
+  stat.textContent="直接支撑　"+(parent==="floor"?"地板":related?name(parent):"未确定")+"　｜　末段接触 "+(rec.frames==null?"未测":rec.frames+"/120")+(rec.coverage==null?"":"　｜　末帧投影覆盖 "+(100*rec.coverage).toFixed(1)+"%")+(rec.tilt==null?"":"　｜　最大倾角 "+rec.tilt.toFixed(1)+"°");
+  stat.style.color=rec.frames==null?"#714697":rec.frames<120||rec.tilt>5?"#ac361e":"#007568";
+ }
+ control.onchange=draw;root.querySelector("input").onchange=draw;
+ root.querySelector("button").onclick=()=>{angle=-.36;tilt=.28;zoom=1;draw()};
+ cards.onpointerdown=e=>{cards.setPointerCapture(e.pointerId);let x=e.clientX,y=e.clientY;cards.onpointermove=e=>{angle+=(e.clientX-x)*.01;tilt=Math.min(1.55,Math.max(-1.55,tilt+(e.clientY-y)*.01));x=e.clientX;y=e.clientY;draw()}};
+ cards.onlostpointercapture=()=>cards.onpointermove=null;
+ cards.onwheel=e=>{e.preventDefault();zoom=Math.min(6,Math.max(.35,zoom*Math.exp(-e.deltaY*.001)));draw()};
+ draw()
+}
+function stageTracePanel(c,tab){
+ const d=c.stage_trace;if(!d||!["t4","t5"].includes(tab))return "";
+ return `<style>#stageTrace{margin-bottom:24px;color:#19344a}#stageTrace .st-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:8px;touch-action:none;cursor:grab}#stageTrace article{background:#102635;color:#efefef;border-radius:10px;padding:13px 10px;font-size:13px}#stageTrace canvas{display:block;width:100%}#stageTrace .st-stat{font-weight:600;margin:14px 0}#stageTrace select,#stageTrace button{font:inherit;border:1px solid #b8c9d5;background:white;padding:7px;border-radius:7px}#stageTrace p{font-size:14px;line-height:1.65}#stageTrace video,#stageTrace img{max-height:560px;width:100%;object-fit:contain;background:#102635;border-radius:10px}</style>
+ <section id="stageTrace"><h2>同一物体，四个阶段</h2><p>${a1bE(d.label)} · GLB ${a1bE(d.sha.slice(0,8))} · ${d.passed?'物理通过':'整场物理未通过'}</p>
+ <select aria-label="追踪实例"></select>　<label><input type="checkbox"> 显示周围物体</label>　<button>复位视角</button><div class="st-stat"></div><div class="st-cards"></div>
+ <p>橙色为目标网格，青色为指定支撑网格。白点是包围盒中心，虚线沿重力指向地面。拖动同步旋转，滚轮缩放。数值为场景相对单位，投影重叠不代表物理接触。</p>
+ ${tab==='t4'?'<img alt="重力点云与最终网格" src="'+a1bE(d.profile)+'">':'<video controls loop muted playsinline preload="metadata" src="'+a1bE(d.video)+'"></video>'}
+ <p>未导入　${a1bE(Object.keys(d.nodes).filter(k=>!d.nodes[k].states[2]).join(' · ')||'无')}</p></section><h3>历史对照 · 下方媒体来自原登记版本</h3>`;
+}
 function a1bRender(k){
  const h=(location.hash||"").replace("#","");if(A1B_TABS.some(x=>x[0]===h))a1bTab=h;
  const c=PIPELINE_CASES[k]||{},t=A1B_TABS.find(x=>x[0]===a1bTab)||A1B_TABS[0],col=A1B_COLOR[c.badge]||A1B_COLOR.warn;
@@ -131,6 +193,7 @@ function a1bRender(k){
  let body='<div class="head"><h2>'+a1bE(c.title||k)+'</h2><span class="badge" style="background:'+col+'1a;color:'+col+'">'+a1bE(c.status||"")+'</span></div>';
  body+='<div class="note viewIntro"><b>本批跑次</b>　<code>'+a1bE(c.run_dir||"")+'</code><br>原片 <code>'+a1bE(c.source_video||"未登记")+'</code>　SHA256 '+a1bE((c.source_video_sha256||"").slice(0,16))+'<br>'+(c.notes||[]).map(n=>a1bE(n)).join("<br>")+'</div>';
  body+='<nav class="modes" style="margin:4px 0 14px;gap:10px">'+A1B_TABS.map(x=>'<button data-a1t="'+x[0]+'" style="border:0;border-bottom:3px solid '+(a1bTab===x[0]?"#00786c":"transparent")+';background:none;color:'+(a1bTab===x[0]?"#01625c":"#536779")+';font:inherit;font-weight:600;padding:9px 10px;cursor:pointer">'+x[1]+'</button>').join("")+'</nav>';
+ body+=stageTracePanel(c,a1bTab);
  body+=placementReview(c,a1bTab)+stageEvidence(c,a1bTab);
  if(a1bTab==='t4')body+=extentAudit(c);
  body+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">'+t[2].map(it=>a1bFigure(it[0],it[1],it[2],c)).join("")+'</div>';
@@ -164,6 +227,7 @@ function a1bRender(k){
  if((c.missing||[]).length)body+='<div class="note" style="border-left:3px solid #b45309"><b>本批缺失 / 未覆盖</b><br>'+c.missing.map(x=>"· "+a1bE(x)).join("<br>")+'</div>';
  if(c.evidence)body+='<details><summary>证据路径与复用来源</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+a1bE(JSON.stringify(c.evidence,null,2))+'</pre></details>';
  document.getElementById("view").innerHTML=body;
+ if(c.stage_trace)drawStageTrace(c,a1bTab);
  const root=document.getElementById('view');
  for(const video of root.querySelectorAll('video')){
   const path=video.getAttribute('src');

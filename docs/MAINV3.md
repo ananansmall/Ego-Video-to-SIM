@@ -367,3 +367,16 @@ tools/mobrt_a03.py 按支撑深度调用 MobRT 的 _settle_manipulands。原算�
 仅给人工确认静止、直接落地且网格只剩顶板的家具指定 RAS_STATIC_SURFACE_IDS。禁止用于抓取物、活动部件、悬挂物或搁板。使用原 mainv3.py --resume_from register --resume_ras OLD，打开 RAS_FIRST_FRAME_REFINE=1。不能同时复用 RAS_CONTACT_BASE_A03。若上游标签或网格错误，本开关无法代替分割建模。
 
 tools/ground_fix.restore_static_surface 对照首次掩膜与网格来源帧，要求首次掩膜很小且高度冲突，至少四个大面积近水平视角、尺寸相容、至少三个独立验证视角且通过比例不低于 75%。保留网格颜色和尺度，以来源帧观测的顶面高度和水平范围配准，并用原 _synth_legs 按相对高度补四个推断支脚。支脚仅为模拟几何，不是实测结构。变换与各帧误差见 ras/stage3_registration.json。须复核支脚在地面、原物体与台面实际接触、相邻物体碰撞和原片投影。仅为受控试验，未通过不得发布为成功。
+
+## 同一实例的四阶段对照
+
+沿用 mainv3.py 和 view/render_case.py 的 SAPIEN 回放。按 Stage5 位姿导入后，默认从本次配置和 check.json 输出快照。RAS_EXPORT_SIM_GLB=0 关闭。先核对 input.json 指向的网格哈希、配置、placement 与实际 actor 集合。角色缺失不能推定为识别失败。
+
+| 观察点 | 文件 | 查什么 |
+|---|---|---|
+| Stage 3 | ras/final_scene_basic.glb | 首次静置帧、多帧掩膜点云、底面与水平面、相对尺度 |
+| Stage 5 | ras/final_scene_stage5.glb | 父表、位置变化、支撑覆盖和穿透 |
+| Stage 6 导入 | 回放输出/stage_snapshots/stage6_import.glb | 实际导入可视网格与初始位姿，核对 excluded.json |
+| Stage 6 末帧 | 同目录 stage6_settled.glb | 末帧可能已经倾倒。检查峰值倾角、位移、指定父件接触和源视角 |
+
+快照为可视网格，碰撞几何另查。snapshots.json 记录哈希。当输入旁有同源基础网格与关系图时生成 stage_trace.json。已有同源回放可用 view.render_case.export_physics_stages(output, glb, sha256(glb)) 和 stage_trace(glb.parent, output) 补展示。禁止拼接不同跑次。核对源片、帧映射和世界变换后，在 view/cases.json 原条目填 trace_source、trace_profile、trace_label，运行 python view/refresh_view.py。scenes.html 第四、五标签的联动预览是 GLB 顶点抽样，虚线从包围盒中心投影，不代表真实质心。回放成功、接触存在、全场通过分别记录。
