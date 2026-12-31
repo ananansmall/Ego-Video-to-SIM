@@ -169,7 +169,7 @@ def retry_layer(layout,children,fixed,sdfs,edges,relative,initial,anchors,origin
  for u in targets:audit[u]["status"]="accepted" if u in keep else "reverted"
  return audit
 
-def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
+def reseat_contact(uid,parent,objs,sdfs,layout,anchors,siblings):
  # Only replay-confirmed failures. Search local XY on the same support level.
  from scipy.spatial import cKDTree
  pitch=.008
@@ -198,6 +198,29 @@ def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
  if baseline is not None and baseline>span:
   return dict(status="parent_or_asset_review",parent=parent,anchor_before=float(baseline),
               object_diagonal=span,reason="anchor_error_larger_than_object")
+ # Conservative convex XY envelopes. AABB rejection alone discards safe
+ # diagonal placements. A positive separating gap guarantees no XY overlap.
+ from scipy.spatial import ConvexHull
+ def outline(pts):
+  lo=pts.min(axis=0);hi=pts.max(axis=0)
+  if np.linalg.matrix_rank(pts-pts[0])<2:
+   return np.array([lo,[lo[0],hi[1]],hi,[hi[0],lo[1]]])
+  return pts[ConvexHull(pts).vertices]
+ hull=outline(vertices[:,:2])
+ barriers={}
+ for k in siblings:
+  if k==uid or k not in others:continue
+  other=outline(np.asarray(world_mesh(objs[k]).vertices)[:,:2])
+  edges=np.vstack([np.roll(h,-1,axis=0)-h for h in (hull,other)])
+  axes=edges[:,::-1]*np.array([-1.,1.])
+  axes=axes[np.linalg.norm(axes,axis=1)>1e-9]
+  axes/=np.linalg.norm(axes,axis=1)[:,None]
+  left=hull@axes.T;right=other@axes.T
+  barriers[k]=(axes,right.min(0)-left.max(0)-.002,right.max(0)-left.min(0)+.002)
+ def conflicts(k,delta):
+  axes,lower,upper=barriers[k]
+  shifts=axes@delta[:2]
+  return not (np.any(shifts<lower) or np.any(shifts>upper))
  best=None
  reasons={}
  def reject(reason):reasons[reason]=reasons.get(reason,0)+1
@@ -216,7 +239,7 @@ def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
  coverage[~hit[:,:33].all(axis=1)]=0.
  ranked=sorted(order,key=lambda i:np.linalg.norm(near[i,:2]-center)+.4*span*(1-coverage[i]))
  # signed_distance constructs a BVH per call, so query candidates in batches.
- ids=[i for i in ranked[:48] if coverage[i]>=.95]
+ ids=[i for i in ranked if coverage[i]>=.95][:256]
  if not ids:return dict(status="insufficient_patch",parent=parent)
  shifts=near[ids]-np.r_[center,bottom]
  def batch(pts,deltas):
@@ -234,6 +257,12 @@ def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
  # dominated the retry. Never accept a sampled-only contact.
  ranked_valid=[]
  for i,delta in valid:
+  # An open visual bowl can nest while its SAPIEN convex body cannot.
+  # Avoid resting a child on another child of the same parent.
+  lo,hi=mesh.bounds+delta
+  if any(k!=uid and k in others and np.all(hi+.002>others[k][0]) and
+         np.all(lo-.002<others[k][1]) and conflicts(k,delta) for k in siblings):
+   reject("sibling_envelope");continue
   err=None if baseline is None else float(anchor_error(mesh,anchors[uid]-delta)[0])
   if err is not None and err>baseline+.10*span:reject("anchor");continue
   score=np.linalg.norm(delta)+.4*span*(1-coverage[i])+(err or 0)
@@ -403,7 +432,8 @@ def main():
     checks.update(retry_layer(layout,children,fixed,sdfs,edges,
         {u:parent_relative[u] for u in edges},initial,anchors,original))
   for uid in sorted(contact_ids.intersection(edges)):
-   contact_audit[uid]=reseat_contact(uid,edges[uid],objs,sdfs,layout,anchors)
+   contact_audit[uid]=reseat_contact(uid,edges[uid],objs,sdfs,layout,anchors,
+       [u for u in edges if edges[u]==edges[uid]])
   if contact_ids:(OUT/"contact_retry.json").write_text(json.dumps(contact_audit,indent=2))
  solve_elapsed=time.perf_counter()-solve_start
  out_world={u:world_mesh(o) for u,o in objs.items()}
