@@ -536,7 +536,7 @@ def run(output, instances, masks, colors, relation_map=None, stage1_json=None, *
                                 "simulation_generation" / "MobRT"))
     subprocess.run([os.environ.get("SCENE_PYTHON") or sys.executable, str(solver),
                     str(root / "final_scene_basic.glb"), str(work), str(relation_map),
-                    "--mobrt", str(mobrt)], check=True, timeout=1800,
+                    "--mobrt", str(mobrt)], check=True, timeout=600,
                    env=dict(os.environ, RAS_FLOOR_FIT="1" if use_fit else "0"))
     return _finish(root, work, nodes, instances, masks, stage1_categories, report_map, missing_assets)
 

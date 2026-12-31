@@ -169,6 +169,70 @@ def retry_layer(layout,children,fixed,sdfs,edges,relative,initial,anchors,origin
  for u in targets:audit[u]["status"]="accepted" if u in keep else "reverted"
  return audit
 
+def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
+ # Only replay-confirmed failures. Search local XY on the same support level.
+ from scipy.spatial import cKDTree
+ pitch=.008
+ obj,base=objs[uid],objs[parent]
+ R=mat_pose(base.pose)[:3,:3]
+ surfaces=layout._extract_support_surfaces(sdfs[parent],base.pose.position,R,xy_step_m=pitch)
+ if not surfaces:return {"status":"no_surface"}
+ mesh=world_mesh(obj)
+ vertices=np.asarray(mesh.vertices)
+ bottom=mesh.bounds[0,2]
+ patch=vertices[vertices[:,2]<=bottom+min(.01,mesh.extents[2]*.2)]
+ center=patch[:,:2].mean(axis=0)
+ span=float(np.linalg.norm(mesh.extents))
+ radius=min(.15,max(.04,span*.8))
+ points=np.concatenate(surfaces)
+ dist=np.linalg.norm(points[:,:2]-center,axis=1)
+ near=points[(dist<=radius)&(np.abs(points[:,2]-bottom)<=max(.025,.25*span))]
+ if not len(near):return {"status":"no_local_surface","radius":radius}
+ tree=cKDTree(points)
+ samples=vertices[::max(1,len(vertices)//1500)]
+ def signed(name,pts):
+  pose=objs[name].pose
+  return sdfs[name].signed_distance((pts-pose.position)@mat_pose(pose)[:3,:3])
+ baseline=anchor_error(mesh,anchors[uid])[0] if uid in anchors else None
+ others={k:world_mesh(objs[k]).bounds for k in sdfs if k not in (uid,parent)}
+ best=None
+ reasons={}
+ def reject(reason):reasons[reason]=reasons.get(reason,0)+1
+ order=np.argsort(np.linalg.norm(near-np.r_[center,bottom],axis=1))
+ # Require a patch around the contact centroid, not just a matching height.
+ offsets=np.vstack([np.zeros(2), (patch[::max(1,len(patch)//64),:2]-center)*.7])
+ coverage=np.mean(tree.query(near[:,None,:]+np.c_[offsets,np.zeros(len(offsets))])[0]<pitch*1.6,axis=1)
+ ranked=sorted(order,key=lambda i:np.linalg.norm(near[i,:2]-center)+.4*span*(1-coverage[i]))
+ # signed_distance constructs a BVH per call, so query candidates in batches.
+ ids=[i for i in ranked[:48] if coverage[i]>=.8]
+ if not ids:return dict(status="insufficient_patch",parent=parent)
+ shifts=near[ids]-np.r_[center,bottom]
+ def batch(pts,deltas):
+  for start in range(0,len(deltas),max(1,200000//len(pts))):
+   ds=deltas[start:start+max(1,200000//len(pts))]
+   yield from signed(parent,(pts[None,:,:]+ds[:,None,:]).reshape(-1,3)).reshape(len(ds),-1)
+ valid=[]
+ for i,delta,sd in zip(ids,shifts,batch(samples,shifts)):
+  if not np.isfinite(sd).all() or sd.min() < -pitch:reject("penetration");continue
+  delta[2]-=np.clip(sd.min(),-pitch,pitch)
+  if abs(delta[2])>max(.025,.25*span):reject("height");continue
+  valid.append((i,delta))
+ for (i,delta),full in zip(valid,batch(vertices,np.asarray([d for _,d in valid]))):
+  if not np.isfinite(full).all() or not -.002<=full.min()<=.003:reject("gap_or_penetration");continue
+  lo,hi=mesh.bounds+delta
+  if any(not (np.any(hi<bb[0]) or np.any(lo>bb[1])) and
+         np.min(signed(k,vertices+delta))<-.002 for k,bb in others.items()):
+   reject("other_collision");continue
+  err=None if baseline is None else float(anchor_error(mesh,anchors[uid]-delta)[0])
+  if err is not None and err>baseline+.10*span:reject("anchor");continue
+  score=np.linalg.norm(delta)+.4*span*(1-coverage[i])+(err or 0)
+  if best is None or score<best[0]:best=(score,delta.copy(),float(coverage[i]),float(full.min()),err)
+ audit=dict(parent=parent,rejected=reasons,radius=radius,anchor_before=baseline)
+ if best is None:return dict(audit,status="no_safe_candidate")
+ _,delta,cov,gap,err=best
+ obj.pose.position+=delta
+ return dict(audit,status="candidate",delta=delta.tolist(),patch_coverage=cov,min_sdf=gap,anchor_after=err)
+
 def main():
  if not INPUT.is_file(): raise FileNotFoundError(INPUT)
  np.random.seed(42);torch.manual_seed(42);t0=time.perf_counter()
@@ -266,6 +330,26 @@ def main():
 
 
 
+ cached=os.getenv("RAS_CONTACT_BASE_A03")
+ if cached:
+  import transforms3d as t3d
+  prev=Path(cached).resolve(strict=True)
+  base=json.loads((prev/"metrics.json").read_text())
+  if (base["input_sha256"]!=sha(INPUT) or base["source"]!=[sha(args.relation_map)]
+      or base["output_sha256"]!=sha(prev/"final_scene_mobrt_a03.glb")
+      or base["relation_graph"]!=rels or base["floor_fit"]!=fit):
+   raise ValueError("Contact baseline mismatch: mesh, parents or floor")
+  with np.load(prev/"instance_anchors.npz",allow_pickle=False) as orig:
+   if set(orig.files)!=set(anchors) or not all(np.array_equal(orig[k],anchors[k]) for k in anchors):
+    raise ValueError("Anchor mismatch")
+  tf=json.loads((prev/"transforms_before_after.json").read_text())
+  for u in objs:
+   mat=np.array(tf[u]["output_pose_zup"])
+   objs[u].pose=Pose(mat[:3,3].copy(),t3d.quaternions.mat2quat(mat[:3,:3]))
+   if not np.allclose(world_mesh(objs[u]).bounds,np.array([base["objects"][u]["output"][k] for k in ("bounds_min","bounds_max")]),atol=1e-5):
+    raise ValueError("Cached pose mismatch: "+u)
+  print("contact baseline",prev,flush=True)
+ print("building collision SDFs",flush=True)
  sdf_start=time.perf_counter();sdfs={};collision={}
  for uid in sorted(set(supporters)|set(parents)):
   visual=objs[uid].resource.mesh
@@ -275,6 +359,12 @@ def main():
                   "changed_topology":bool(len(watertight.faces)!=len(visual.faces) or not visual.is_watertight)}
   sdfs[uid]=SDFGeometry(watertight,pitch_m=0.008)
  sdf_elapsed=time.perf_counter()-sdf_start
+ contact_ids=set(filter(None,os.getenv("RAS_CONTACT_REPAIR_IDS","").split(",")))
+ if contact_ids-set(parents):raise ValueError("Contact retry needs resolved non-floor parents: "+str(contact_ids-set(parents)))
+ contact_audit={}
+ if cached and (not contact_ids or contact_ids.intersection(parents.values())):
+  raise ValueError("Cached contact retry requires explicit leaf objects")
+ print("SDF seconds",sdf_elapsed,flush=True)
  solve_start=time.perf_counter()
  for level in range(1,max(depths.values())+1):
   edges={u:p for u,p in parents.items() if depths[u]==level}
@@ -282,30 +372,37 @@ def main():
   fixed={p:objs[p] for p in sorted(set(edges.values()))}
   # The native helper removes unsupported nodes in place. Never let an
   # incomplete solve silently mutate the authoritative graph or SDF cache.
-  layout._settle_manipulands(children,fixed,dict(sdfs),dict(edges),
-      {u:parent_relative[u] for u in edges},optimize_steps=1000,
-      anchor_weight=0.2,penetration_weight=100.0)
-  dropped=set(edges)-set(children)
-  if dropped:
-   raise RuntimeError(f"MobRT found no support surface for {sorted(dropped)}")
-  if anchors:
-   checks.update(retry_layer(layout,children,fixed,sdfs,edges,
-       {u:parent_relative[u] for u in edges},initial,anchors,original))
+  if not cached:
+   layout._settle_manipulands(children,fixed,dict(sdfs),dict(edges),
+       {u:parent_relative[u] for u in edges},optimize_steps=1000,
+       anchor_weight=0.2,penetration_weight=100.0)
+   dropped=set(edges)-set(children)
+   if dropped:
+    raise RuntimeError(f"MobRT found no support surface for {sorted(dropped)}")
+   if anchors:
+    checks.update(retry_layer(layout,children,fixed,sdfs,edges,
+        {u:parent_relative[u] for u in edges},initial,anchors,original))
+  for uid in sorted(contact_ids.intersection(edges)):
+   contact_audit[uid]=reseat_contact(uid,edges[uid],objs,sdfs,layout,anchors)
+  if contact_ids:(OUT/"contact_retry.json").write_text(json.dumps(contact_audit,indent=2))
  solve_elapsed=time.perf_counter()-solve_start
  out_world={u:world_mesh(o) for u,o in objs.items()}
  sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
  from tools.refine_inter_object_placement import separate_floor_groups
- seat_audit={}
- if os.getenv("RAS_FLOOR_FIT")=="1":
-  from tools.ground_fix import seat_floor_leaves
-  import transforms3d as t3d
-  corrections,seat_audit=seat_floor_leaves(out_world,mapping)
-  for name,transform in corrections.items():
-   pose=transform@mat_pose(objs[name].pose)
-   objs[name].pose=Pose(pose[:3,3].copy(),t3d.quaternions.mat2quat(pose[:3,:3]))
- shifts,clearance=separate_floor_groups(out_world,mapping)
- for name,delta in shifts.items():
-  objs[name].pose.position+=delta
+ if cached:
+  seat_audit=base["seat_audit"];clearance=base["floor_clearance"]
+ else:
+  seat_audit={}
+  if os.getenv("RAS_FLOOR_FIT")=="1":
+   from tools.ground_fix import seat_floor_leaves
+   import transforms3d as t3d
+   corrections,seat_audit=seat_floor_leaves(out_world,mapping)
+   for name,transform in corrections.items():
+    pose=transform@mat_pose(objs[name].pose)
+    objs[name].pose=Pose(pose[:3,3].copy(),t3d.quaternions.mat2quat(pose[:3,:3]))
+  shifts,clearance=separate_floor_groups(out_world,mapping)
+  for name,delta in shifts.items():
+   objs[name].pose.position+=delta
  metrics={}
  for uid,m in out_world.items():
   if uid in anchors:
@@ -348,7 +445,7 @@ def main():
   "input_glb":str(INPUT),"input_sha256":sha(INPUT),"input_nodes":node_names,"input_node_transforms_world":input_node_transforms,
   "input_yup_to_zup_applied_once":Ainv.tolist(),"output_glb":str(path),"output_sha256":sha(path),
   "output_node_count":len(objs),"relation_graph":rels,"solver_config":{"pitch":0.008,"max_evaluations":1000,"anchor_weight":0.2,"penetration_weight":100.0,"seed":42},
-  "seat_audit":seat_audit,"floor_clearance":clearance,"floor_fit":fit,"floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
+  "contact_baseline":cached,"contact_retry":contact_audit,"seat_audit":seat_audit,"floor_clearance":clearance,"floor_fit":fit,"floor_snap_translation":floor_snap,"collision_geometry_repair":collision,"sdf_build_seconds":sdf_elapsed,
   "solve_seconds":solve_elapsed,"total_elapsed_seconds":time.perf_counter()-t0,
   "instance_fit":checks,"objects":metrics,"transforms_before_after_path":str(OUT/"transforms_before_after.json"),
   "source":[sha(args.relation_map)],
