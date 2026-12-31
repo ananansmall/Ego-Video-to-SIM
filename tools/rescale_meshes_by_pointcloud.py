@@ -277,6 +277,15 @@ def refine_first_frame_registration(instances, masks, points, confidence, output
                 T[:3,3] = pivot + k*(T[:3,3]-pivot)
                 item["T"] = T
                 row["status"] = "applied"
+    selected = set(filter(None,os.getenv("RAS_STATIC_SURFACE_IDS","").split(",")))
+    if selected:
+        from tools.ground_fix import restore_static_surface
+        for uid in sorted(selected):
+            cat, idx = uid.rsplit("_",1)
+            if uid not in records or int(idx)<0:
+                raise ValueError("Unknown static support "+uid)
+            records[uid] = restore_static_surface(instances[cat][int(idx)],masks[cat][int(idx)],
+                                                  points,confidence)
     with open(os.path.join(output_path,"stage3_registration.json"),"w",encoding="utf-8") as fp:
         json.dump(records,fp,indent=2,allow_nan=False)
     return records
@@ -338,6 +347,11 @@ def refine_cached_stage3(ras, out):
         for i,item in enumerate(items):
             name=f'{cat}_{i}'
             if rows[name]['status']=='applied':
+                if rows[name].get("method")=="static_surface_multiview":
+                    key=scene.graph.get(name)[1]
+                    if sum(scene.graph.get(n)[1]==key for n in scene.graph.nodes_geometry)!=1:
+                        raise ValueError("Cannot replace shared geometry "+name)
+                    scene.geometry[key]=item["original_mesh"]
                 scene.graph.update(frame_to=name,matrix=A.T@item['T'],geometry=scene.graph.get(name)[1])
     scene.export(str(out/'final_scene_basic.glb'))
 

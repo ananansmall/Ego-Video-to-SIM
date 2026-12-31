@@ -51,26 +51,32 @@ def _world_mesh(info):
     return m
 
 
-def _synth_legs(info):
+def _synth_legs(info, *, observed_top=None):
     """薄板桌面 → 加 4 腿并抬到 LEG_HEIGHT。返回 (新 info, 旧顶面, 新顶面) 或 None。"""
     import trimesh
     m = _world_mesh(info)
     b = m.bounds
     w, d, h = float(b[1][0] - b[0][0]), float(b[1][1] - b[0][1]), float(b[1][2] - b[0][2])
-    if h >= SLAB_MAX_H or min(w, d) < SLAB_MIN_W:
+    if observed_top is None and (h >= SLAB_MAX_H or min(w, d) < SLAB_MIN_W):
         return None
     top_old = float(b[1][2])
-    new_top = LEG_HEIGHT
+    new_top = LEG_HEIGHT if observed_top is None else float(observed_top)
+    if new_top <= h:
+        return None
+    thick = LEG_THICK if observed_top is None else min(w,d)*.085
+    inset = LEG_INSET if observed_top is None else min(w,d)*.12
     cx, cy = (b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2
     slab = m.copy()
     slab.apply_translation([0, 0, new_top - top_old])       # 抬升桌面
     parts = [slab]
-    hx = w / 2 - LEG_INSET - LEG_THICK / 2
-    hy = d / 2 - LEG_INSET - LEG_THICK / 2
+    hx = w / 2 - inset - thick / 2
+    hy = d / 2 - inset - thick / 2
     for sx in (-1, 1):
         for sy in (-1, 1):
-            leg = trimesh.creation.box(extents=[LEG_THICK, LEG_THICK, new_top - h])
+            leg = trimesh.creation.box(extents=[thick, thick, new_top - h])
             leg.apply_translation([cx + sx * hx, cy + sy * hy, (new_top - h) / 2])
+            if observed_top is not None and slab.visual.kind == "vertex":
+                leg.visual.vertex_colors = np.median(slab.visual.vertex_colors,axis=0).astype(np.uint8)
             parts.append(leg)
     merged = trimesh.util.concatenate(parts)
     return {"original_mesh": merged, "T": np.eye(4)}, top_old, new_top
@@ -1008,3 +1014,67 @@ def seat_floor_leaves(meshes, mapping, max_angle=32.):
         updates[name] = T
         row.update(status="candidate")
     return updates, audit
+
+
+def restore_static_surface(item, entries, points, confidence):
+    # Opt-in stationary furniture only. Never use later observations for movable props.
+    from scipy.spatial import cKDTree
+    mesh = _world_mesh(item)
+    span = float(min(mesh.extents[:2]))
+    if span <= 0 or mesh.extents[2] > .22*span or mesh.visual.kind != "vertex":
+        raise ValueError("Expected a thin static vertex-colored support")
+    anchor = item.get("first_observation_anchor") or {}
+    first, source = int(anchor["frame_id"]), int(anchor["mesh_frame_id"])
+    views = {}
+    sizes = {}
+    for e in entries:
+        fid = int(e["frame_id"])
+        mask = np.asarray(e["mask"]).squeeze() > 0
+        valid = mask & np.isfinite(points[fid]).all(-1)
+        if confidence is not None:
+            cf = np.asarray(confidence[fid]).squeeze()
+            valid &= np.isfinite(cf) & (cf>0)
+            if valid.any():
+                valid &= cf >= np.percentile(cf[valid], 20)
+        obs = points[fid][valid]
+        if len(obs) >= 96:
+            sizes[fid] = len(obs)
+            views[fid] = obs[::max(1,len(obs)//3000)]
+    if source not in views or first not in views or first == source:
+        raise ValueError("No separate mesh and initial observations")
+    def center_z(v):
+        return float(np.median(v[:,2]))
+    good = [i for i in sorted(views) if sizes[i] >= .45*max(sizes.values())
+            and np.ptp(np.percentile(views[i][:,2],[10,90])) < .06*span]
+    if len(good)<4 or source not in good:
+        raise ValueError("Insufficient planar support observations")
+    ref = views[source]
+    top = center_z(ref)
+    if (abs(center_z(views[first])-top)<.2*span or sizes[first]>.25*sizes[source]
+            or top<=mesh.extents[2] or abs(top-mesh.bounds[1,2])<.2*span):
+        raise ValueError("No clear initial support mask conflict")
+    lo, hi = np.percentile(ref[:,:2],[1,99],axis=0)
+    if np.any((hi-lo)<.62*mesh.extents[:2]) or np.any((hi-lo)>1.25*mesh.extents[:2]):
+        raise ValueError("Support footprint incompatible with original asset")
+    shift = np.r_[(lo+hi)/2-mesh.bounds.mean(axis=0)[:2], top-mesh.bounds[1,2]]
+    tree = cKDTree(mesh.vertices)
+    checks = {}
+    for i in good:
+        if i==source:continue
+        obs=views[i]
+        before=float(np.median(tree.query(obs)[0]))
+        after=float(np.median(tree.query(obs-shift)[0]))
+        checks[i]=dict(before=before,after=after,z=center_z(obs),
+                       passed=bool(after<.06*span and after<before*.5 and abs(center_z(obs)-top)<.04*span))
+    if sum(v["passed"] for v in checks.values()) < max(3,.75*len(checks)):
+        raise ValueError("Held-out support observations inconsistent")
+    mesh.apply_translation(shift)
+    fitted = _synth_legs(dict(original_mesh=mesh,T=np.eye(4)),observed_top=top)
+    if fitted is None:
+        raise ValueError("No positive clearance to floor")
+    item.update(fitted[0])
+    item["first_observation_anchor"] = dict(anchor,frame_id=source,previous_frame_id=first,
+        static_surface_repair=True,previous_offset=anchor.get("offset"),offset=None,translation_applied=False)
+    return dict(status="applied",method="static_surface_multiview",inferred_support_legs=4,
+                source_frame=source, rejected_frame=first, rejected_z=center_z(views[first]),
+                top=top, shift=shift.tolist(), validation=checks)
