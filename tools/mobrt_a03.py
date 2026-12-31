@@ -195,16 +195,28 @@ def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
   return sdfs[name].signed_distance((pts-pose.position)@mat_pose(pose)[:3,:3])
  baseline=anchor_error(mesh,anchors[uid])[0] if uid in anchors else None
  others={k:world_mesh(objs[k]).bounds for k in sdfs if k not in (uid,parent)}
+ if baseline is not None and baseline>span:
+  return dict(status="parent_or_asset_review",parent=parent,anchor_before=float(baseline),
+              object_diagonal=span,reason="anchor_error_larger_than_object")
  best=None
  reasons={}
  def reject(reason):reasons[reason]=reasons.get(reason,0)+1
  order=np.argsort(np.linalg.norm(near-np.r_[center,bottom],axis=1))
  # Require a patch around the contact centroid, not just a matching height.
- offsets=np.vstack([np.zeros(2), (patch[::max(1,len(patch)//64),:2]-center)*.7])
- coverage=np.mean(tree.query(near[:,None,:]+np.c_[offsets,np.zeros(len(offsets))])[0]<pitch*1.6,axis=1)
+ # The bottom band alone can balance on a rim while the centre lies outside.
+ # Require a horizontal disk under the centre AND clearance around the base.
+ xy=mesh.bounds.mean(axis=0)[:2]-center
+ theta=np.arange(16)*np.pi/8
+ ring=np.c_[np.cos(theta),np.sin(theta)]
+ extent=float(min(mesh.extents[:2]))
+ offsets=np.vstack([xy,xy+ring*max(pitch*1.5,.48*extent),xy+ring*.25*extent,
+                    (patch[::max(1,len(patch)//64),:2]-center)*.85])
+ hit=tree.query(near[:,None,:]+np.c_[offsets,np.zeros(len(offsets))])[0]<pitch*1.15
+ coverage=np.mean(hit,axis=1)
+ coverage[~hit[:,:33].all(axis=1)]=0.
  ranked=sorted(order,key=lambda i:np.linalg.norm(near[i,:2]-center)+.4*span*(1-coverage[i]))
  # signed_distance constructs a BVH per call, so query candidates in batches.
- ids=[i for i in ranked[:48] if coverage[i]>=.8]
+ ids=[i for i in ranked[:48] if coverage[i]>=.95]
  if not ids:return dict(status="insufficient_patch",parent=parent)
  shifts=near[ids]-np.r_[center,bottom]
  def batch(pts,deltas):
@@ -217,16 +229,24 @@ def reseat_contact(uid,parent,objs,sdfs,layout,anchors):
   delta[2]-=np.clip(sd.min(),-pitch,pitch)
   if abs(delta[2])>max(.025,.25*span):reject("height");continue
   valid.append((i,delta))
- for (i,delta),full in zip(valid,batch(vertices,np.asarray([d for _,d in valid]))):
+ # Rank with sparse samples, verify shortlisted candidates on ALL vertices.
+ # A single bowl may contain over 1M triangles. Rebuilding BVHs per seed
+ # dominated the retry. Never accept a sampled-only contact.
+ ranked_valid=[]
+ for i,delta in valid:
+  err=None if baseline is None else float(anchor_error(mesh,anchors[uid]-delta)[0])
+  if err is not None and err>baseline+.10*span:reject("anchor");continue
+  score=np.linalg.norm(delta)+.4*span*(1-coverage[i])+(err or 0)
+  ranked_valid.append((float(score),int(i),delta,err))
+ for score,i,delta,err in sorted(ranked_valid,key=lambda row:row[0])[:6]:
+  full=signed(parent,vertices+delta)
   if not np.isfinite(full).all() or not -.002<=full.min()<=.003:reject("gap_or_penetration");continue
   lo,hi=mesh.bounds+delta
   if any(not (np.any(hi<bb[0]) or np.any(lo>bb[1])) and
          np.min(signed(k,vertices+delta))<-.002 for k,bb in others.items()):
    reject("other_collision");continue
-  err=None if baseline is None else float(anchor_error(mesh,anchors[uid]-delta)[0])
-  if err is not None and err>baseline+.10*span:reject("anchor");continue
-  score=np.linalg.norm(delta)+.4*span*(1-coverage[i])+(err or 0)
-  if best is None or score<best[0]:best=(score,delta.copy(),float(coverage[i]),float(full.min()),err)
+  best=(score,delta.copy(),float(coverage[i]),float(full.min()),err)
+  break
  audit=dict(parent=parent,rejected=reasons,radius=radius,anchor_before=baseline)
  if best is None:return dict(audit,status="no_safe_candidate")
  _,delta,cov,gap,err=best
